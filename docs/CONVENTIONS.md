@@ -55,7 +55,7 @@ Backend decisions (`D<n>`) are cited by number. Business rules in them apply to 
    `Wallet`, `WalletHold`, `UsageCharge`, `ResellerProfile`, `Plan`, `ResellerPlan`, `Discount`, ...).
 7. **Demo mode mimics the backend, including its errors.** Demo implementations return the same shapes and
    throw the same `ApiError` codes (`OUTSTANDING_BALANCE`, `ACTIVATION_REQUIRES_FUNDS`,
-   `ZONE_HAS_UNPRICED_NETWORKS`, `END_OF_LIFE_FINAL`, 429 daily limit, ...) so error UI is built once.
+   `END_OF_LIFE_FINAL`, 429 daily limit, ...) so error UI is built once.
 8. **Loading and changing data.** Views load with `useResource(() => api.fn(args), [args])` (hooks/use-resource),
    which reloads when its inputs change or when `dataVersion` goes up, keeping the previous data while
    reloading. Mutations go through `useAction().run(() => api.fn(...), { success: "eSIM suspended" })`

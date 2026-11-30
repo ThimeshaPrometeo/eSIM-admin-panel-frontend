@@ -80,7 +80,7 @@ export function UsageClient() {
     ...(isTenant ? [{ id: "reseller", header: "Reseller", defaultHidden: true, cell: (r: UsageReportRow) => r.resellerName ?? <span className="text-fg-2">Direct</span>, sortValue: (r: UsageReportRow) => r.resellerName ?? "" }] : []),
     {
       id: "plans",
-      header: "Plan and where",
+      header: "Package and where",
       className: "whitespace-normal min-w-44",
       cell: (r) => (
         <span className="flex flex-col">
@@ -115,7 +115,7 @@ export function UsageClient() {
       { header: "ICCID", value: (r: UsageReportRow) => r.iccid },
       { header: "Customer", value: (r: UsageReportRow) => r.customerName ?? "" },
       ...(isTenant ? [{ header: "Reseller", value: (r: UsageReportRow) => r.resellerName ?? "Direct" }] : []),
-      { header: "Plans", value: (r: UsageReportRow) => r.plans.join(", ") },
+      { header: "Packages", value: (r: UsageReportRow) => r.plans.join(", ") },
       { header: "Countries", value: (r: UsageReportRow) => r.countries.join(" ") },
       { header: "Main network", value: (r: UsageReportRow) => r.topNetwork ?? "" },
       { header: `Data (${unit})`, value: (r: UsageReportRow) => round(toUnit(r.bytes, unit)) },

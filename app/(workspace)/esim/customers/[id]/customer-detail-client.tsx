@@ -47,7 +47,7 @@ export function CustomerDetailClient({ id }: { id: string }) {
   const columns: Column<Row>[] = [
     { id: "iccid", header: "eSIM", hideable: false, cell: (e) => <span className="font-mono text-small">{e.iccid}</span>, sortValue: (e) => e.iccid },
     { id: "status", header: "Status", cell: (e) => <StatusChip status={esimStatus(e.status, e.suspendedBy)} />, sortValue: (e) => e.status },
-    { id: "plan", header: "Current plan", cell: (e) => e.planName ?? <span className="text-fg-3">No plan</span>, sortValue: (e) => e.planName ?? "" },
+    { id: "plan", header: "Current package", cell: (e) => e.planName ?? <span className="text-fg-3">No package</span>, sortValue: (e) => e.planName ?? "" },
     { id: "activity", header: "Last activity", cell: (e) => <span className="text-fg-2">{e.lastActivityAt ? formatRelative(e.lastActivityAt) : "Never"}</span>, sortValue: (e) => e.lastActivityAt ?? "" },
   ];
 

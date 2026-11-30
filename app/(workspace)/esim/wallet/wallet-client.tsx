@@ -82,7 +82,7 @@ export function WalletClient() {
           {t.effect && (toNumber(t.effect.outstandingPaid) > 0 || t.effect.plansFunded) ? (
             <span className="text-small text-fg-3">
               {toNumber(t.effect.outstandingPaid) > 0 ? `${formatMoney(t.effect.outstandingPaid)} paid outstanding. ` : ""}
-              {t.effect.plansFunded ? `${t.effect.plansFunded} plan${t.effect.plansFunded > 1 ? "s" : ""} funded.` : ""}
+              {t.effect.plansFunded ? `${t.effect.plansFunded} package${t.effect.plansFunded > 1 ? "s" : ""} funded.` : ""}
             </span>
           ) : null}
         </span>
@@ -113,7 +113,7 @@ export function WalletClient() {
     <FitPage>
       <PageHeader
         title="Wallet"
-        description={me?.resellerName ? `${me.resellerName}. Plans are paid from here, per MB used.` : undefined}
+        description={me?.resellerName ? `${me.resellerName}. Packages are paid from here, per MB used.` : undefined}
         actions={
           canRequest && wallet.data ? (
             <Button onClick={() => setRequesting(true)}>
@@ -127,7 +127,7 @@ export function WalletClient() {
 <FitScroll>
       {wallet.data && toNumber(wallet.data.outstanding) > 0 ? (
         <p role="alert" className="rounded-control border border-[color-mix(in_oklab,var(--danger)_40%,transparent)] bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-4 py-3 text-body">
-          {formatMoney(wallet.data.outstanding)} of usage wasn&apos;t covered by your wallet (for example a price rise while a plan was running). New plans can&apos;t be ordered until it&apos;s paid; your next top-up pays it first.
+          {formatMoney(wallet.data.outstanding)} of usage wasn&apos;t covered by your wallet (for example a price rise while a package was running). New packages can&apos;t be assigned until it&apos;s paid; your next top-up pays it first.
         </p>
       ) : null}
 
@@ -139,8 +139,8 @@ export function WalletClient() {
         </section>
       ) : null}
       <section>
-        <h2 className="mb-3 text-section font-semibold">Holds on running plans</h2>
-        <HoldsTable rows={holds.data ? running : undefined} loading={holds.loading} empty="No running plans" />
+        <h2 className="mb-3 text-section font-semibold">Holds on running packages</h2>
+        <HoldsTable rows={holds.data ? running : undefined} loading={holds.loading} empty="No running packages" />
       </section>
       <section>
         <h2 className="mb-3 text-section font-semibold">Top-up requests</h2>
@@ -155,13 +155,13 @@ export function WalletClient() {
         {howOpen ? (
           <div className="grid gap-4 border-t border-border px-6 py-5 text-body text-fg-2 md:grid-cols-2">
             <p>
-              <span className="font-medium text-fg">You pay for data used.</span> Each MB is charged at your price for the network the phone is on, so the same plan can cost less in one country than another.
+              <span className="font-medium text-fg">You pay for data used.</span> Each MB is charged at your price for the network the phone is on, so the same package can cost less in one country than another.
             </p>
             <p>
-              <span className="font-medium text-fg">A hold reserves the most a plan can cost.</span> When you sell a plan, its maximum cost (all its data on the dearest network) is set aside. Usage is charged from it; what&apos;s left is released when the plan ends.
+              <span className="font-medium text-fg">A hold reserves the most a package can cost.</span> When you assign a package, its maximum cost (all its data on the dearest network) is set aside. Usage is charged from it; what&apos;s left is released when the package ends.
             </p>
             <p>
-              <span className="font-medium text-fg">Not enough available?</span> A new eSIM is still created but blocked until funded; an added plan waits. Plans are funded oldest first when you top up.
+              <span className="font-medium text-fg">Not enough available?</span> A new eSIM is still created but blocked until funded; an assigned package waits. Packages are funded oldest first when you top up.
             </p>
             <p>
               <span className="font-medium text-fg">Estimated, then final.</span> Usage is charged every 15 minutes as an estimate, then made exact each night from the supplier&apos;s report.

@@ -21,7 +21,8 @@
  * per network (Final). A trip across countries uses each leg's network.
  */
 import { addDays } from "@/lib/platform/dates";
-import { NETWORK_BY_ID, zoneNetworks } from "./catalogue";
+import type { SponsorId } from "@/lib/platform/sponsors";
+import { forSponsor, NETWORK_BY_ID, zoneNetworks, zoneSponsor } from "./catalogue";
 import type { DPackage, DPriceVersion, DState } from "./model";
 
 export type RatedLine = {
@@ -67,8 +68,15 @@ export function versionAt(s: DState, date: string): DPriceVersion {
   return v;
 }
 
-/** Yesim €/MB of a network on a day: today's price, undone through later versions that changed it. */
-export function costAt(s: DState, networkId: string, date: string): number | null {
+/**
+ * Yesim €/MB of a network on a day for a sponsor: today's price, undone
+ * through later versions that changed it (SP06's follows SP05's, demo).
+ */
+export function costAt(s: DState, networkId: string, date: string, sponsor: SponsorId = "SP05"): number | null {
+  return forSponsor(sponsor, networkId, sp05CostAt(s, networkId, date));
+}
+
+function sp05CostAt(s: DState, networkId: string, date: string): number | null {
   let cost = NETWORK_BY_ID.get(networkId)?.costPerMb ?? null;
   if (cost === null) return null;
   for (let i = s.priceVersions.length - 1; i >= 0; i--) {
@@ -206,8 +214,9 @@ export function zoneMaxCost(s: DState, zoneId: string, date: string): number {
   const hit = zoneMaxCache.get(key);
   if (hit !== undefined) return hit;
   let max = 0;
+  const sponsor = zoneSponsor(zoneId);
   for (const n of zoneNetworks(zoneId)) {
-    const c = costAt(s, n.id, date);
+    const c = costAt(s, n.id, date, sponsor);
     if (c !== null && c > max) max = c;
   }
   if (zoneMaxCache.size > 5000) zoneMaxCache.clear();
@@ -237,13 +246,15 @@ export function packageDayLines(s: DState, p: DPackage, dayIndex: number, owner:
   const parts: [string, number][] = share > 0 ? [[leg.networkId, 1 - share], [leg.altNetworkId!, share]] : [[leg.networkId, 1]];
   const estimated = isEstimated(s, owner, date);
   // estimated: the zone's highest price until the nightly report says which network was used
-  const zoneId = estimated ? s.plans.find((x) => x.id === p.planId)?.zoneId : undefined;
+  const planZone = s.plans.find((x) => x.id === p.planId)?.zoneId;
+  const sponsor = planZone ? zoneSponsor(planZone) : "SP05";
+  const zoneId = estimated ? planZone : undefined;
   const provisional = zoneId ? zoneMaxCost(s, zoneId, date) : null;
   const version = versionAt(s, date).version;
   const direct = owner === null;
   const segs = segments(s, owner, p.planId, date);
   return parts.flatMap(([networkId, f]) => {
-    const cost = provisional ?? costAt(s, networkId, date) ?? 0;
+    const cost = provisional ?? costAt(s, networkId, date, sponsor) ?? 0;
     return segs.map((seg) => {
       const mb = mbDay * f * seg.share;
       const resellerPrice = cost * (1 + seg.markup / 100) * (1 - seg.discount / 100);

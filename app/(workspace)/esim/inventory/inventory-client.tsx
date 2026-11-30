@@ -25,7 +25,14 @@ export function InventoryClient() {
     <FitPage>
       <PageHeader title="Inventory" description="Free eSIMs in the supplier pool and eSIMs already assigned. Every sale of a new eSIM takes one from the pool." />
       <GlassCard className="grid shrink-0 grid-cols-2 gap-6 sm:grid-cols-4">
-        <StatBlock size="sm" label="Free now" value={data?.free ?? 0} format={(n) => String(n)} loading={!data} hint={data ? `Warning below ${data.threshold}` : undefined} />
+        <StatBlock
+          size="sm"
+          label="Free now"
+          value={data?.free ?? 0}
+          format={(n) => String(n)}
+          loading={!data}
+          hint={data ? `${data.bySponsor.map((b) => `${b.sponsor} ${b.free}`).join(" · ")} · warning below ${data.threshold}` : undefined}
+        />
         <StatBlock size="sm" label="Assigned" value={data?.assigned ?? 0} format={(n) => String(n)} loading={!data} hint="All eSIMs sold so far" />
         <StatBlock size="sm" label="New eSIMs, last 30 days" value={data?.sold30d ?? 0} format={(n) => String(Math.round(n))} loading={!data} hint={data ? `About ${perDay.toLocaleString("en-GB", { maximumFractionDigits: 1 })} a day` : undefined} />
         <StatBlock size="sm" label="Lasts at this pace" value={daysLeft ?? 0} format={(n) => (daysLeft === null ? "—" : `${Math.round(n)} days`)} loading={!data} hint="Free ÷ the last 30 days' daily sales" />
@@ -68,8 +75,19 @@ function Body({ data }: { data: Inventory }) {
   const series = data.series.map((x) => ({ label: formatAxisDate(x.date), free: x.free, assigned: x.assigned }));
   const deliveries = (
     <GlassCard className="flex flex-col gap-3">
-      <h2 className="text-section font-semibold">Deliveries</h2>
-      <p className="text-small text-fg-2">Stock added to the pool by the supplier.</p>
+      <h2 className="text-section font-semibold">Stock per sponsor</h2>
+      <ul className="flex flex-col gap-1.5 text-body" data-testid="stock-by-sponsor">
+        {data.bySponsor.map((b) => (
+          <li key={b.sponsor} className="flex items-center justify-between gap-3">
+            <span className="font-medium">{b.sponsor}</span>
+            <span className="tabular text-fg-2">
+              <span className="font-semibold text-fg">{b.free}</span> free · {b.assigned} assigned
+            </span>
+          </li>
+        ))}
+      </ul>
+      <h2 className="mt-2 text-section font-semibold">Deliveries</h2>
+      <p className="text-small text-fg-2">Stock added to the pool by the supplier, per sponsor. A new eSIM takes one of its template&apos;s sponsor.</p>
       <ul className="flex flex-col divide-y divide-border">
         {data.deliveries.map((d) => (
           <li key={d.reference} className="flex items-center justify-between gap-3 py-2.5">
@@ -77,7 +95,9 @@ function Body({ data }: { data: Inventory }) {
               <PackagePlus className="size-4 text-accent" strokeWidth={1.5} />
               <span className="flex flex-col">
                 <span className="text-body">{formatDate(`${d.date}T12:00:00Z`)}</span>
-                <span className="font-mono text-small text-fg-3">{d.reference}</span>
+                <span className="font-mono text-small text-fg-3">
+                  {d.reference} · {d.sponsor}
+                </span>
               </span>
             </span>
             <span className="font-medium tabular text-accent">+{d.count}</span>

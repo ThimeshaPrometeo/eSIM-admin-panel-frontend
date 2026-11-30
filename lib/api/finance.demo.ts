@@ -1,21 +1,22 @@
 /**
- * Demo finance (spec 8.32): price breakdown, simulator, charge breakdown,
+ * Demo finance (spec 8.32): simulator, charge breakdown,
  * profit report, price and markup history, invoices and statements,
  * settings. Every figure comes from lib/demo/rating (rated usage lines) or
  * from today's rates through the same formula:
  *
  *   reseller price per MB = Yesim €/MB × (1 + markup) × (1 − discount)
  */
+import type { SponsorId } from "@/lib/platform/sponsors";
 import { ApiError } from "./errors";
-import { CATALOGUE, NETWORK_BY_ID } from "@/lib/demo/catalogue";
+import { CATALOGUE, NETWORK_BY_ID, sponsorCost } from "@/lib/demo/catalogue";
 import type { DState } from "@/lib/demo/model";
 import { discountFor } from "@/lib/demo/pricing";
 import { forEachBookedLine } from "@/lib/demo/booked";
 import { forEachPackageDay, round2, type RatedLine } from "@/lib/demo/rating";
 import { read, write } from "@/lib/demo/run";
-import { priceListSyncedAt, supplierBalance } from "@/lib/demo/supplier";
+import { supplierBalance } from "@/lib/demo/supplier";
 import { audit, authorize, requireRole, type Caller } from "@/lib/demo/session";
-import { isCountry, isPriced } from "@/lib/platform/coverage";
+import { isPriced } from "@/lib/platform/coverage";
 import { addDays, dateInZone, formatDate } from "@/lib/platform/dates";
 import { money } from "@/lib/platform/money";
 import { bucketOf, bucketsIn, type Period } from "@/lib/platform/period";
@@ -26,7 +27,6 @@ import type {
   InvoiceKind,
   InvoiceSummary,
   MarkupChange,
-  PriceBreakdown,
   PriceChange,
   PriceVersion,
   ProfitReport,
@@ -40,25 +40,6 @@ const MB = 1048576;
 const resellerName = (s: DState, id: string | null) => (id ? (s.resellers.find((r) => r.id === id)?.companyName ?? id) : "Direct sales");
 const planName = (s: DState, id: string) => s.plans.find((p) => p.id === id)?.name ?? "";
 const userName = (s: DState, id: string | null) => (id ? (s.users.find((u) => u.id === id)?.fullName ?? "System") : "System");
-
-/** Today's chain for one reseller on one network (reseller-wide discount). */
-function cell(s: DState, resellerId: string, cost: number | null) {
-  const r = s.resellers.find((x) => x.id === resellerId)!;
-  const markup = r.markupPercent;
-  const discount = discountFor(s, resellerId, null);
-  if (cost === null)
-    return { resellerId, resellerName: r.companyName, markupPercent: markup, discountPercent: discount, pricePerMb: null, profitPerGb: null, marginPercent: null };
-  const price = cost * (1 + markup / 100) * (1 - discount / 100);
-  return {
-    resellerId,
-    resellerName: r.companyName,
-    markupPercent: markup,
-    discountPercent: discount,
-    pricePerMb: price,
-    profitPerGb: (price - cost) * 1024,
-    marginPercent: price > 0 ? ((price - cost) / price) * 100 : 0,
-  };
-}
 
 function profitRow(key: string, label: string, acc: { mb: number; revenue: number; cost: number }): ProfitRow {
   const profit = acc.revenue - acc.cost;
@@ -140,14 +121,15 @@ function chargeLine(s: DState, l: RatedLine, tenant: boolean, iccid: string): Ch
   };
 }
 
-export type SimulateInput = { resellerId: string | "direct"; iso2?: string | null; networkId?: string | null; bytes: number };
+/** `planId`: a template's own discount for the reseller; `sponsor`: whose network prices (default SP05, or the template's). */
+export type SimulateInput = { resellerId: string | "direct"; iso2?: string | null; networkId?: string | null; bytes: number; sponsor?: SponsorId | null; planId?: string | null };
 export type ChargeQuery = { packageId: string; date?: string | null } | { walletId: string; date: string };
 
 const SETTING_LABEL: Record<string, string> = {
   defaultMarkupPercent: "Default markup (%)",
   retailMarkupPercent: "Retail markup (%)",
   spreadWarningRatio: "Price spread warning (×)",
-  waitingPlanCancelDays: "Cancel unfunded plans after (days)",
+  waitingPlanCancelDays: "Cancel unfunded packages after (days)",
   houseWalletLowThreshold: "House wallet warning (€)",
   lowWalletThreshold: "Low wallet warning (€)",
   lowStockThreshold: "Low stock warning (eSIMs)",
@@ -157,43 +139,11 @@ const SETTING_LABEL: Record<string, string> = {
   stockRunwayCriticalDays: "Free eSIM runway critical (days)",
   watermark: "PDF watermark",
   taxWording: "Tax wording",
+  priceListUpdateMethod: "Price list updates",
+  templateWriteMethod: "Package templates are created",
 };
 
 export const demoFinance = {
-  /** Admin/staff price breakdown for one to three resellers (today's rates). */
-  getPriceBreakdown: (resellerIds: string[]) =>
-    read((): PriceBreakdown => {
-      const c = authorize("price_lists");
-      if (!c.tenant) throw new ApiError(403, "FORBIDDEN");
-      const ids = resellerIds.filter((id) => c.s.resellers.some((r) => r.id === id)).slice(0, 3);
-      const v = c.s.priceVersions[c.s.priceVersions.length - 1]!;
-      return {
-        version: v.version,
-        syncedAt: priceListSyncedAt(c.s),
-        resellers: ids.map((id) => {
-          const r = c.s.resellers.find((x) => x.id === id)!;
-          return { id, name: r.companyName, markupPercent: r.markupPercent, discountPercent: discountFor(c.s, id, null) };
-        }),
-        rows: CATALOGUE.networks
-          .filter((n) => isCountry(n.iso2))
-          .map((n) => ({
-            id: n.id,
-            iso2: n.iso2,
-            country: n.country,
-            operator: n.operator,
-            tadigs: n.tadigs,
-            mccMnc: n.mccMnc,
-            lte: n.lte,
-            nr: n.nr,
-            volte: n.volte,
-            pricePerMb: n.costPerMb,
-            costPerMb: n.costPerMb,
-            cells: ids.map((id) => cell(c.s, id, n.costPerMb)),
-          }))
-          .sort((a, b) => a.country.localeCompare(b.country) || a.operator.localeCompare(b.operator)),
-      };
-    }),
-
   /** Pricing simulator (admin): a reseller (or direct), a country or network, an amount of data. */
   simulate: (input: SimulateInput) =>
     read((): Simulation => {
@@ -201,6 +151,8 @@ export const demoFinance = {
       if (!c.tenant) throw new ApiError(403, "FORBIDDEN");
       const direct = input.resellerId === "direct";
       const nets = CATALOGUE.networks.filter((n) => isPriced(n) && (input.networkId ? n.id === input.networkId : n.iso2 === input.iso2));
+      const plan = input.planId ? c.s.plans.find((p) => p.id === input.planId) : undefined;
+      const sponsor: SponsorId = plan?.sponsor ?? input.sponsor ?? "SP05";
       const mb = input.bytes / MB;
       return {
         buyer: direct ? "Direct sale (retail price)" : resellerName(c.s, input.resellerId),
@@ -209,8 +161,9 @@ export const demoFinance = {
         lines: nets
           .map((n) => {
             const markup = direct ? c.s.settings.retailMarkupPercent : c.s.resellers.find((r) => r.id === input.resellerId)!.markupPercent;
-            const discount = direct ? 0 : discountFor(c.s, input.resellerId, null);
-            const cost = mb * n.costPerMb!;
+            const discount = direct ? 0 : discountFor(c.s, input.resellerId, plan?.id ?? null);
+            const perMb = sponsorCost(n, sponsor)!;
+            const cost = mb * perMb;
             const beforeDiscount = cost * (1 + markup / 100);
             const price = beforeDiscount * (1 - discount / 100);
             return {
@@ -219,7 +172,7 @@ export const demoFinance = {
               iso2: n.iso2,
               country: n.country,
               mb,
-              costPerMb: n.costPerMb!,
+              costPerMb: perMb,
               markupPercent: markup,
               discountPercent: discount,
               cost,
@@ -545,6 +498,8 @@ function settingsView(c: Caller): TenantSettings {
     stockRunwayCriticalDays: st.stockRunwayCriticalDays,
     watermark: { ...st.watermark },
     taxWording: st.taxWording,
+    priceListUpdateMethod: st.priceListUpdateMethod,
+    templateWriteMethod: st.templateWriteMethod,
     mfaRequired: true,
   };
 }

@@ -58,7 +58,7 @@ export function runFundingQueue(s: DState, w: DWallet): number {
     funded += 1;
     if (w.resellerId) {
       const esim = s.esims.find((e) => e.id === h.esimId);
-      notify(s, resellerAudience(s, w.resellerId), `${pkg?.name ?? "A plan"} is funded`, `eSIM …${esim?.iccid.slice(-6) ?? ""} is no longer waiting for funds.`, esim ? `/esim/esims/${esim.id}` : null);
+      notify(s, resellerAudience(s, w.resellerId), `${pkg?.name ?? "A package"} is funded`, `eSIM …${esim?.iccid.slice(-6) ?? ""} is no longer waiting for funds.`, esim ? `/esim/esims/${esim.id}` : null);
     }
   }
   return funded;

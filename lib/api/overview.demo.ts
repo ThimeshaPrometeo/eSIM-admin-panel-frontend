@@ -140,6 +140,22 @@ function filterOptions(s: DState, scope: string | null | undefined): OverviewOpt
   };
 }
 
+/**
+ * The globe's signal countries: the top countries by data this month (month to
+ * date) in scope, most used first. Independent of the dashboard's period and
+ * filters; early in a month (too few countries yet) it uses the last 30 days.
+ */
+function signalCountries(s: DState, scope: string | null | undefined, limit = 12): string[] {
+  const today = s.seededOn;
+  const top = (from: string) => {
+    const mb = new Map<string, number>();
+    forEachBookedLine(s, (l) => mb.set(l.iso2, (mb.get(l.iso2) ?? 0) + l.mb), { from, to: today, resellerId: scope ?? null });
+    return [...mb.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([c]) => c);
+  };
+  const month = top(`${today.slice(0, 7)}-01`);
+  return month.length >= 6 ? month : top(addDays(today, -29));
+}
+
 /** Recent sales and eSIM activity in scope, newest first (the live feed). */
 function liveEvents(s: DState, scope: string | null | undefined, tenant: boolean, limit = 8): LiveEvent[] {
   const ownerOk = (o: string | null) => !scope || (scope === "direct" ? o === null : o === scope);
@@ -154,9 +170,9 @@ function liveEvents(s: DState, scope: string | null | undefined, tenant: boolean
     const net = NETWORK_BY_ID.get(pkg.get(o.packageId)?.networkId ?? "");
     if (!net) continue;
     const who = tenant ? ` · ${o.resellerId ? (reseller.get(o.resellerId) ?? "Reseller") : "Direct sale"}` : "";
-    // "Italy 3 GB" in Italy reads "3 GB plan sold"; "Europe 10 GB" in Spain stays "Europe 10 GB sold"
+    // "3GB Italy" in Italy reads "3GB package sold"; "ENIGMA_PLAN" in Spain stays "ENIGMA_PLAN sold"
     const name = plan.get(o.planId) ?? "Plan";
-    const what = name.startsWith(`${net.country} `) ? `${name.slice(net.country.length + 1)} plan` : name;
+    const what = name.endsWith(` ${net.country}`) ? `${name.slice(0, -net.country.length - 1)} package` : name.startsWith(`${net.country} `) ? `${name.slice(net.country.length + 1)} package` : name;
     events.push({ id: `o-${o.id}`, at: o.createdAt, iso2: net.iso2, country: net.country, kind: "sale", text: `${what} sold${who}` });
   }
   for (const e of s.esims) {
@@ -225,7 +241,7 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
     .reduce((a, [, days]) => a + days.length, 0);
   const attention: AttentionItem[] = [
     { key: "topups" as const, label: "Top-up requests to approve", count: s.topups.filter((t) => t.status === "pending" && inScope(t.resellerId)).length, href: "/esim/topup-requests", tone: "warning" as const },
-    { key: "plans_waiting" as const, label: "Plans awaiting funds or blocked", count: plansNeedingFunds(s, scope), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
+    { key: "plans_waiting" as const, label: "Packages awaiting funds or blocked", count: plansNeedingFunds(s, scope), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
     { key: "orders_checking" as const, label: "Orders being verified", count: s.orders.filter((o) => o.status === "needs_check" && inScope(o.resellerId)).length, href: "/esim/orders?status=needs_check", tone: "info" as const },
     {
       key: "low_stock" as const,
@@ -331,6 +347,7 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
     // the whole tenant: switching reseller doesn't empty the other lists
     options: filterOptions(s, null),
     live: liveEvents(s, scope, true),
+    signalCountries: signalCountries(s, scope),
     generatedAt: new Date().toISOString(),
   };
 }
@@ -359,7 +376,7 @@ function resellerOverview(c: Caller, q: OverviewQuery): ResellerOverview {
 
   const pendingTopups = s.topups.filter((t) => t.resellerId === rid && t.status === "pending").length;
   const attention: AttentionItem[] = [
-    { key: "plans_waiting" as const, label: "Plans awaiting funds or blocked", count: plansNeedingFunds(s, rid), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
+    { key: "plans_waiting" as const, label: "Packages awaiting funds or blocked", count: plansNeedingFunds(s, rid), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
     { key: "outstanding" as const, label: "Outstanding amount to pay", count: outstanding > 0 ? 1 : 0, href: "/esim/wallet", tone: "danger" as const, detail: outstanding > 0 ? `€${outstanding.toFixed(2)}` : undefined },
     { key: "low_balance" as const, label: "Available balance is low", count: avail < w.lowThreshold ? 1 : 0, href: "/esim/wallet", tone: avail <= 0 ? ("danger" as const) : ("warning" as const), detail: `€${avail.toFixed(2)} available` },
     { key: "topups" as const, label: "Top-up waiting for approval", count: pendingTopups, href: "/esim/wallet", tone: "info" as const },
@@ -404,6 +421,7 @@ function resellerOverview(c: Caller, q: OverviewQuery): ResellerOverview {
       .slice(0, 10),
     options: filterOptions(s, rid),
     live: liveEvents(s, rid, false),
+    signalCountries: signalCountries(s, rid),
     generatedAt: new Date().toISOString(),
   };
 }

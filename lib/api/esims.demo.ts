@@ -8,6 +8,7 @@
  *   "Awaiting funds" (D46); an outstanding amount refuses new orders (D47);
  *   the same idempotency key returns the original result (D13).
  */
+import { periodDays } from "@/lib/platform/template-form";
 import { ApiError } from "./errors";
 import { NETWORK_BY_ID, zoneNetworks } from "@/lib/demo/catalogue";
 import { ledgerRow, lowWalletCheck } from "@/lib/demo/billing";
@@ -111,10 +112,15 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
   const replay = idempotent.get(opts.key);
   if (replay) return replay;
   const s = c.s;
-  const plan = s.plans.find((p) => p.id === input.planId && p.status === "active");
-  if (!plan) throw new ApiError(409, "PLAN_NOT_ACTIVE", "This plan can't be sold right now.");
-  if (!zoneNetworks(plan.zoneId).every(isPriced)) throw new ApiError(409, "ZONE_HAS_UNPRICED_NETWORKS");
+  const plan = s.plans.find((p) => p.id === input.planId && p.status === "available");
+  if (!plan) throw new ApiError(409, "PLAN_NOT_ACTIVE", "This package template isn't available to sell right now.");
   const resellerId = c.resellerId;
+  if (resellerId && plan.allowedResellerIds && !plan.allowedResellerIds.includes(resellerId)) throw new ApiError(403, "PLAN_NOT_ALLOWED", "Your account can't assign this package template.");
+  // a package must come from a template of the eSIM's sponsor; a new eSIM needs free stock of that sponsor
+  if (opts.esimId) {
+    const target = s.esims.find((e) => e.id === opts.esimId);
+    if (target && target.sponsor !== plan.sponsor) throw new ApiError(409, "SPONSOR_MISMATCH", `This eSIM belongs to ${target.sponsor}; choose a ${target.sponsor} package template.`);
+  } else if ((s.settings.freeStockBySponsor?.[plan.sponsor] ?? 1) <= 0) throw new ApiError(409, "OUT_OF_STOCK", `No free ${plan.sponsor} eSIMs left.`);
   if (resellerId && s.resellers.find((r) => r.id === resellerId)?.status !== "active") throw new ApiError(403, "RESELLER_SUSPENDED");
   const wallet = walletOfReseller(s, resellerId);
   if (wallet.outstanding > 0) throw new ApiError(409, "OUTSTANDING_BALANCE", undefined, { outstanding: money(wallet.outstanding) });
@@ -168,6 +174,7 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
     esim = {
       id: `e${++s.seq}`,
       iccid: newIccid(s),
+      sponsor: plan.sponsor,
       status: "ACTIVE",
       suspendedBy: null,
       installStatus: "not_installed",
@@ -181,6 +188,7 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
     };
     s.esims.unshift(esim);
     s.settings.freeStock = Math.max(0, s.settings.freeStock - 1);
+    if (s.settings.freeStockBySponsor) s.settings.freeStockBySponsor[plan.sponsor] = Math.max(0, s.settings.freeStockBySponsor[plan.sponsor] - 1);
     s.salesToday.count += 1;
     s.salesToday.capUsed += 1;
   } else {
@@ -190,6 +198,22 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
 
   const network = [...zoneNetworks(plan.zoneId)].filter(isPriced).sort((a, b) => a.costPerMb! - b.costPerMb!)[0]!;
   const startNow = funded && input.activation.mode === "now";
+  // a recurring template starts a series: a new package each period, each with its own hold
+  const renewal = plan.recurring
+    ? {
+        id: `rn${++s.seq}`,
+        esimId: esim.id,
+        planId: plan.id,
+        resellerId,
+        total: plan.recurring.renewals,
+        created: 1,
+        status: "running" as const,
+        nextOn: startNow ? addDays(dateInZone(new Date()), periodDays(plan.recurring, plan.validityDays)) : null,
+        stoppedAt: null,
+        stoppedBy: null,
+      }
+    : null;
+  if (renewal) s.renewals.push(renewal);
   const pkg: DPackage = {
     id: `pk${++s.seq}`,
     esimId: esim.id,
@@ -207,6 +231,8 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
     networkId: network.id,
     altNetworkId: null,
     holdId: `h${++s.seq}`,
+    renewalId: renewal?.id ?? null,
+    renewalIndex: renewal ? 1 : null,
     chargedFinal: 0,
     chargedEstimated: 0,
     createdAt: nowIso(),
@@ -221,7 +247,7 @@ function placeOrder(c: Caller, input: SellInput, opts: { esimId: string | null; 
     order.status = "awaiting_funds";
     const r: SellResult = { outcome: "awaiting_funds", orderId, esimId: esim.id, planName: pkg.name };
     idempotent.set(opts.key, r);
-    if (resellerId) notify(s, resellerAudience(s, resellerId), "A plan is waiting for funds", `${pkg.name} starts when your wallet covers ${formatMoney(hold)}.`, "/esim/wallet");
+    if (resellerId) notify(s, resellerAudience(s, resellerId), "A package is waiting for funds", `${pkg.name} starts when your wallet covers ${formatMoney(hold)}.`, "/esim/wallet");
     return r;
   }
   order.status = "completed";
@@ -287,7 +313,35 @@ export const demoEsims = {
       const c = authorize("esims");
       const e = findEsim(c, id);
       const customer = e.customerId ? c.s.customers.find((x) => x.id === e.customerId) : null;
-      return { ...esimView(c.s, e), activationCode: e.activationCode, smdpAddress: e.smdpAddress, lpa: lpa(e), customerEmail: customer?.email ?? null };
+      const view = esimView(c.s, e);
+      // admins and the owning reseller may stop or resume future renewals
+      const canControl = c.u.role === "admin" || (c.u.role === "reseller" && c.resellerId === e.resellerId);
+      for (const p of view.plans) if (p.renewal) p.renewal.canControl = canControl && p.renewal.status !== "finished";
+      return { ...view, activationCode: e.activationCode, smdpAddress: e.smdpAddress, lpa: lpa(e), customerEmail: customer?.email ?? null };
+    }),
+  /**
+   * Stop or resume the future renewals of a recurring series (admin, or the
+   * owning reseller). Packages already created keep running; resuming sets the
+   * next renewal at the end of the newest package.
+   */
+  setRenewals: (renewalId: string, action: "stop" | "resume") =>
+    write((): { status: "running" | "stopped" | "finished"; nextOn: string | null } => {
+      const c = authorize("esims", "manage");
+      const r = c.s.renewals.find((x) => x.id === renewalId);
+      if (!r) throw new ApiError(404, "NOT_FOUND");
+      const e = findEsim(c, r.esimId);
+      if (!(c.u.role === "admin" || (c.u.role === "reseller" && c.resellerId === e.resellerId))) throw new ApiError(403, "FORBIDDEN");
+      if (r.status === "finished") throw new ApiError(409, "RENEWALS_FINISHED", "All packages of this series have been created.");
+      const plan = c.s.plans.find((p) => p.id === r.planId)!;
+      if (action === "resume" && plan.renewalsPaused) throw new ApiError(409, "TEMPLATE_RENEWALS_PAUSED", `Renewals are paused for every package of ${plan.name}. An admin can run them again on the template.`);
+      if (action === "stop") Object.assign(r, { status: "stopped", nextOn: null, stoppedAt: nowIso(), stoppedBy: c.u.id });
+      else {
+        const newest = c.s.packages.filter((p) => p.renewalId === r.id).sort((a, b) => (b.renewalIndex ?? 0) - (a.renewalIndex ?? 0))[0];
+        const end = newest?.expiresAt ? dateInZone(new Date(newest.expiresAt)) : null;
+        Object.assign(r, { status: "running", nextOn: end && plan.recurring ? addDays(end, 1) : null, stoppedAt: null, stoppedBy: null });
+      }
+      audit(c, action === "stop" ? "esim.renewals_stopped" : "esim.renewals_resumed", "esim", e.id, `${plan.name}: future renewals ${action === "stop" ? "stopped" : "resumed"}`, e.resellerId);
+      return { status: r.status, nextOn: r.nextOn };
     }),
   /** Read live by the backend, never stored; every reveal is audit-logged (D28, D56). */
   getEsimCredentials: (id: string) =>
@@ -533,6 +587,7 @@ export const demoEsims = {
       const esim: DEsim = {
         id: `e${++c.s.seq}`,
         iccid: input.iccid.trim(),
+        sponsor: plan.sponsor,
         status: "ACTIVE",
         suspendedBy: null,
         installStatus: "not_installed",
@@ -583,12 +638,12 @@ export const demoEsims = {
       if (!o) throw new ApiError(404, "NOT_FOUND");
       assertScope(c, o.resellerId);
       const h = c.s.holds.find((x) => x.orderId === o.id);
-      if (!h || h.status !== "waiting") throw new ApiError(409, "NOT_WAITING", "Only plans waiting for funds can be cancelled.");
+      if (!h || h.status !== "waiting") throw new ApiError(409, "NOT_WAITING", "Only packages waiting for funds can be cancelled.");
       h.status = "cancelled";
       o.status = "cancelled";
       const p = c.s.packages.find((x) => x.id === h.packageId);
       if (p) p.state = "deleted";
-      audit(c, "order.cancelled", "order", o.id, `${p?.name ?? "Plan"} cancelled while waiting for funds`, o.resellerId);
+      audit(c, "order.cancelled", "order", o.id, `${p?.name ?? "Package"} cancelled while waiting for funds`, o.resellerId);
     }),
 };
 

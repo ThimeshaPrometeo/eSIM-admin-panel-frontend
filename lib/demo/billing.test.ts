@@ -27,8 +27,8 @@ beforeEach(() => {
 describe("sell eSIM outcomes", () => {
   it("not enough funds: only On first use; the new eSIM is blocked until funded", async () => {
     as("u-r1"); // available €0.40
-    expect(await code(demoEsims.createEsimOrder({ planId: "p-it3", activation: { mode: "now" } }, "k1"))).toBe("ACTIVATION_REQUIRES_FUNDS");
-    const r = await demoEsims.createEsimOrder({ planId: "p-it3", activation: { mode: "first_use" } }, "k2");
+    expect(await code(demoEsims.createEsimOrder({ planId: "t-italy-5m", activation: { mode: "now" } }, "k1"))).toBe("ACTIVATION_REQUIRES_FUNDS");
+    const r = await demoEsims.createEsimOrder({ planId: "t-italy-5m", activation: { mode: "first_use" } }, "k2");
     expect(r.outcome).toBe("completed");
     if (r.outcome !== "completed") return;
     expect(r.funding).toBe("waiting");
@@ -38,8 +38,9 @@ describe("sell eSIM outcomes", () => {
 
   it("add plan without funds waits as Awaiting funds", async () => {
     as("u-r1");
-    const esim = db().esims.find((e) => e.resellerId === "r1" && e.status === "ACTIVE")!;
-    const r = await demoEsims.addPlanToEsim(esim.id, { planId: "p-it1", activation: { mode: "now" } }, "k3");
+    // a package must come from a template of the eSIM's sponsor (Italy is SP05)
+    const esim = db().esims.find((e) => e.resellerId === "r1" && e.status === "ACTIVE" && e.sponsor === "SP05")!;
+    const r = await demoEsims.addPlanToEsim(esim.id, { planId: "t-italy", activation: { mode: "now" } }, "k3");
     expect(r.outcome).toBe("awaiting_funds");
     const pkg = db().packages.find((p) => p.orderId === r.orderId)!;
     expect(planState(db(), pkg)).toBe("awaiting_funds");
@@ -48,7 +49,7 @@ describe("sell eSIM outcomes", () => {
   it("enough funds: the hold is reserved and the plan starts", async () => {
     as("u-r2");
     const before = available(db(), wallet("w-r2"));
-    const r = await demoEsims.createEsimOrder({ planId: "p-it3", activation: { mode: "now" } }, "k4");
+    const r = await demoEsims.createEsimOrder({ planId: "t-italy-5m", activation: { mode: "now" } }, "k4");
     expect(r.outcome).toBe("completed");
     const hold = db().holds.find((h) => h.orderId === r.orderId)!;
     expect(hold.status).toBe("active");
@@ -57,22 +58,22 @@ describe("sell eSIM outcomes", () => {
 
   it("an outstanding amount refuses new orders", async () => {
     as("u-r5");
-    expect(await code(demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "k5"))).toBe("OUTSTANDING_BALANCE");
+    expect(await code(demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "k5"))).toBe("OUTSTANDING_BALANCE");
   });
 
   it("the same idempotency key returns the original result", async () => {
     as("u-r2");
-    const a = await demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "same");
-    const b = await demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "same");
+    const a = await demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "same");
+    const b = await demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "same");
     expect(b).toEqual(a);
     expect(db().orders.filter((o) => o.idempotencyKey === "same").length).toBe(1);
   });
 
   it("being verified and failed outcomes", async () => {
     as("u-r2");
-    const v = await demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "k6", "needs_check");
+    const v = await demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "k6", "needs_check");
     expect(v.outcome).toBe("needs_check");
-    const f = await demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "k7", "failed");
+    const f = await demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "k7", "failed");
     expect(f.outcome).toBe("failed");
     expect(db().orders.find((o) => o.id === f.orderId)!.status).toBe("failed");
   });
@@ -81,7 +82,7 @@ describe("sell eSIM outcomes", () => {
     as("u-r2");
     db().salesToday = { date: db().salesToday.date, count: db().settings.dailySaleLimit, capUsed: 0 };
     db().salesToday.date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
-    expect(await code(demoEsims.createEsimOrder({ planId: "p-it1", activation: { mode: "first_use" } }, "k8"))).toBe("DAILY_LIMIT_REACHED");
+    expect(await code(demoEsims.createEsimOrder({ planId: "t-italy", activation: { mode: "first_use" } }, "k8"))).toBe("DAILY_LIMIT_REACHED");
   });
 });
 
@@ -100,7 +101,8 @@ describe("top-up approval and the funding queue", () => {
     expect(done.effect?.plansFunded).toBe(1);
     expect(s.holds.find((h) => h.id === older.id)!.status).toBe("waiting");
     expect(s.holds.find((h) => h.id === newer.id)!.status).toBe("active");
-    expect(planState(s, s.packages.find((p) => p.id === newer.packageId)!)).toBe("pending_first_use");
+    // the newer one is Italy 5 months' renewal (month 3 of 5), activated at once when funded
+    expect(planState(s, s.packages.find((p) => p.id === newer.packageId)!)).toBe("active");
     // a second top-up funds the older one; its order completes
     as("u-r1");
     const req2 = await demoWallets.createTopupRequest({ amount: Math.ceil(older.amount + 1), paymentReference: "BT2", note: "" });

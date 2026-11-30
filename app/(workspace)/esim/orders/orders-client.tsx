@@ -31,7 +31,7 @@ export function OrdersClient() {
   const { data, loading, error } = useResource(() => esimsApi.listOrders({ status, type, resellerId }), [status, type, resellerId]);
   const columns: Column<Order>[] = [
     { id: "when", header: "Created", cell: (o) => <span title={formatDateTime(o.createdAt)}>{formatRelative(o.createdAt)}</span>, sortValue: (o) => o.createdAt, hideable: false },
-    { id: "type", header: "Type", cell: (o) => (o.type === "new_esim" ? "New eSIM" : "Add plan"), sortValue: (o) => o.type },
+    { id: "type", header: "Type", cell: (o) => (o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package"), sortValue: (o) => o.type },
     {
       id: "esim",
       header: "eSIM",
@@ -44,7 +44,7 @@ export function OrdersClient() {
           <span className="text-fg-3">—</span>
         ),
     },
-    { id: "plan", header: "Plan", cell: (o) => o.planName, sortValue: (o) => o.planName },
+    { id: "plan", header: "Package template", cell: (o) => o.planName, sortValue: (o) => o.planName },
     ...(isTenant ? [{ id: "reseller", header: "Reseller", cell: (o: Order) => o.resellerName ?? <span className="text-fg-2">Direct</span>, sortValue: (o: Order) => o.resellerName ?? "" }] : []),
     { id: "user", header: "By", cell: (o) => <span className="text-fg-2">{o.userName}</span>, sortValue: (o) => o.userName, defaultHidden: true },
     { id: "hold", header: "Hold", align: "right", cell: (o) => formatMoney(o.holdAmount), sortValue: (o) => toNumber(o.holdAmount) },
@@ -52,7 +52,7 @@ export function OrdersClient() {
   ];
   return (
     <FitPage>
-      <PageHeader title="Orders" description="Every sale and added plan. “Being verified” means the supplier didn't answer; don't sell again while it's checked." />
+      <PageHeader title="Orders" description="Every sale, assigned package and renewal. “Being verified” means the supplier didn't answer; don't sell again while it's checked." />
       <DataTable
         rows={data}
         loading={loading}
@@ -65,7 +65,7 @@ export function OrdersClient() {
         toolbar={
           <>
             <FilterSelect label="Status" value={status} onChange={setStatus} all="Any status" options={(Object.keys(ORDER_STATUS) as OrderStatus[]).map((s) => ({ value: s, label: ORDER_STATUS[s].label }))} />
-            <FilterSelect label="Type" value={type} onChange={setType} all="Any type" options={[{ value: "new_esim", label: "New eSIM" }, { value: "add_plan", label: "Add plan" }]} className="sm:w-40" />
+            <FilterSelect label="Type" value={type} onChange={setType} all="Any type" options={[{ value: "new_esim", label: "New eSIM" }, { value: "add_plan", label: "Assign package" }, { value: "renewal", label: "Renewal" }]} className="sm:w-40" />
             {isTenant ? <ResellerSelect value={resellerId} onChange={setResellerId} /> : null}
           </>
         }

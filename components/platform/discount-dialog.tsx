@@ -18,7 +18,7 @@ import type { Discount } from "@/lib/platform/types";
 export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { discount: Discount | null; resellerId?: string; onDone: () => void }) {
   const id = useId();
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
-  const plans = useResource(() => catalogueApi.listPlans({ status: "active" }), ["active-plans"]);
+  const plans = useResource(() => catalogueApi.listPlans({ status: "available" }), ["active-plans"]);
   const [resellerId, setResellerId] = useState(discount?.resellerId ?? fixedReseller ?? "");
   const [planId, setPlanId] = useState<string>(discount?.planId ?? "all");
   const [percent, setPercent] = useState(discount ? String(discount.percent) : "");
@@ -35,7 +35,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
     <>
       <DialogHeader>
         <DialogTitle>{discount ? "Edit discount" : "Add discount"}</DialogTitle>
-        <DialogDescription>Applied to the reseller&apos;s price per MB. A discount on one plan wins over a reseller-wide one.</DialogDescription>
+        <DialogDescription>Applied to the reseller&apos;s price per MB. A discount on one package template wins over a reseller-wide one.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`${id}-r`} label="Reseller">
@@ -58,7 +58,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All plans</SelectItem>
+              <SelectItem value="all">All package templates</SelectItem>
               {(plans.data ?? []).map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   {p.name}

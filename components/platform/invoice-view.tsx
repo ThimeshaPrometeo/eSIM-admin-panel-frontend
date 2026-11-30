@@ -83,7 +83,7 @@ export function InvoiceSheet({ doc, onOpenChange }: { doc: InvoiceSummary | null
                   </div>
                   <p className="text-small text-fg-2">
                     {data.totals.other ? `Other movements (adjustments) ${formatMoney(data.totals.other)}. ` : ""}
-                    Usage is charged per MB used, at the price of the network the phone was on. Each line is one plan on one day; open it to see the networks and rates
+                    Usage is charged per MB used, at the price of the network the phone was on. Each line is one package on one day; open it to see the networks and rates
                     behind it.{data.totals.releases ? ` Holds of ${formatMoney(data.totals.releases)} were released unused this month; they were never charged.` : ""}
                   </p>
                   <div className="glass-card overflow-hidden">
@@ -91,7 +91,7 @@ export function InvoiceSheet({ doc, onOpenChange }: { doc: InvoiceSummary | null
                       <TableHeader>
                         <tr>
                           <TableHead>Day</TableHead>
-                          <TableHead>Plan</TableHead>
+                          <TableHead>Package</TableHead>
                           <TableHead className="text-right">Data</TableHead>
                           <TableHead className="text-right">Charge</TableHead>
                         </tr>

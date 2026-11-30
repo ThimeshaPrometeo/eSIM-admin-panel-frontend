@@ -41,7 +41,7 @@ export function DiscountsClient() {
       sortValue: (d) => d.resellerName,
       hideable: false,
     },
-    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? <span className="text-fg-2">All plans</span>, sortValue: (d) => d.planName ?? "" },
+    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? <span className="text-fg-2">All package templates</span>, sortValue: (d) => d.planName ?? "" },
     { id: "pct", header: "Discount", align: "right", cell: (d) => <span className="font-medium">{d.percent}%</span>, sortValue: (d) => d.percent },
     { id: "kind", header: "Priority", cell: (d) => <span className="text-small text-fg-2">{d.planId ? "Wins on this plan" : "Default for the reseller"}</span> },
     { id: "since", header: "Since", cell: (d) => formatDate(d.createdAt), sortValue: (d) => d.createdAt },
@@ -71,7 +71,7 @@ export function DiscountsClient() {
     <FitPage>
       <PageHeader
         title="Discounts"
-        description="A percentage off a reseller's price per MB, for all plans or one plan. The plan-specific discount wins."
+        description="A percentage off a reseller's price per MB, for all package templates or one. The template-specific discount wins."
         actions={
           canEdit ? (
             <Button onClick={() => setEditing(null)}>
@@ -98,7 +98,7 @@ export function DiscountsClient() {
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
         title="Remove this discount?"
-        description={`${removing?.resellerName ?? ""} pays the full price${removing?.planName ? ` on ${removing.planName}` : ""} for all usage from now on, including running plans.`}
+        description={`${removing?.resellerName ?? ""} pays the full price${removing?.planName ? ` on ${removing.planName}` : ""} for all usage from now on, including running packages.`}
         confirmLabel="Remove discount"
         destructive
         onConfirm={async () => {

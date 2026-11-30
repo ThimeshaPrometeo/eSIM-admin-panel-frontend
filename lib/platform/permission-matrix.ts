@@ -121,7 +121,7 @@ export const RESELLER_MATRIX: MatrixSection[] = [
     label: "Sales",
     rows: [
       { module: "sell_esim", label: "Sell eSIM", kind: "action" },
-      { module: "reseller_plans", label: "My plans", kind: "both" },
+      { module: "reseller_plans", label: "My package templates", kind: "both" },
       { module: "coverage", label: "Coverage", kind: "view" },
       { module: "price_lists", label: "Price list", kind: "view" },
     ],
@@ -189,7 +189,7 @@ export const STAFF_MATRIX: MatrixSection[] = [
     id: "products",
     label: "Product management",
     rows: [
-      { module: "plans", label: "Plans", kind: "both" },
+      { module: "plans", label: "Package templates", kind: "both" },
       { module: "coverage", label: "Coverage", kind: "view" },
       { module: "price_lists", label: "Price list", kind: "both" },
       { module: "discounts", label: "Discounts", kind: "both" },

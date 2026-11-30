@@ -143,7 +143,7 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
       <DialogHeader>
         <DialogTitle>Change markup</DialogTitle>
         <DialogDescription>
-          {reseller.companyName} pays the supplier price plus this markup, less any discount. It applies from the moment you save: all usage after that is priced with it, including plans already running. Usage before it keeps the earlier markup, and running holds aren&apos;t resized (if usage outgrows a hold, the hold-exhaustion rule applies). The reseller never sees the markup.
+          {reseller.companyName} pays the supplier price plus this markup, less any discount. It applies from the moment you save: all usage after that is priced with it, including packages already running. Usage before it keeps the earlier markup, and running holds aren&apos;t resized (if usage outgrows a hold, the hold-exhaustion rule applies). The reseller never sees the markup.
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -196,7 +196,7 @@ export function WalletCreditForm({ reseller, onDone }: { reseller: Reseller; onD
         <DialogDescription>
           Available now {formatMoney(reseller.wallet.available)}
           {Number(reseller.wallet.outstanding) > 0 ? `; outstanding ${formatMoney(reseller.wallet.outstanding)} is paid first` : ""}
-          {reseller.wallet.waitingPlans ? `; ${reseller.wallet.waitingPlans} plan${reseller.wallet.waitingPlans > 1 ? "s" : ""} waiting for funds are funded oldest first` : ""}.
+          {reseller.wallet.waitingPlans ? `; ${reseller.wallet.waitingPlans} package${reseller.wallet.waitingPlans > 1 ? "s" : ""} waiting for funds are funded oldest first` : ""}.
         </DialogDescription>
       </DialogHeader>
       <div role="radiogroup" aria-label="Direction" className="mb-4 inline-flex rounded-full border border-border p-1">

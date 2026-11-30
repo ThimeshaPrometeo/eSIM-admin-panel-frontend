@@ -33,20 +33,35 @@ export function exportCsv<T>(fileName: string, columns: ExportColumn<T>[], rows:
   save(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }), fileName);
 }
 
-export async function exportXlsx<T>(fileName: string, sheet: string, columns: ExportColumn<T>[], rows: T[]) {
+/** `groupRow`: rows shown bold as a group heading (e.g. a country above its networks). */
+export async function exportXlsx<T>(fileName: string, sheet: string, columns: ExportColumn<T>[], rows: T[], opts: { groupRow?: (row: T) => boolean } = {}) {
   const { default: writeXlsxFile } = await import("write-excel-file");
   const header = columns.map((c) => ({ value: c.header, fontWeight: "bold" as const }));
-  const body = rows.map((r) =>
-    columns.map((c) => {
+  const body = rows.map((r) => {
+    const bold = opts.groupRow?.(r) ? { fontWeight: "bold" as const, backgroundColor: "#EEF3FA" } : {};
+    return columns.map((c) => {
       const v = c.value(r);
-      return v === null ? null : typeof v === "number" ? { value: v, type: Number } : { value: v, type: String };
-    }),
-  );
+      return v === null ? (opts.groupRow?.(r) ? { value: "", type: String, ...bold } : null) : typeof v === "number" ? { value: v, type: Number, ...bold } : { value: v, type: String, ...bold };
+    });
+  });
   await writeXlsxFile([header, ...body], { fileName, sheet, columns: columns.map((c) => ({ width: c.width ?? 18 })), stickyRowsCount: 1 });
 }
 
 /** A landscape table PDF with the download watermark on every page (spec 8.22). */
-export async function exportPdf<T>(opts: { fileName: string; title: string; subtitle?: string; columns: ExportColumn<T>[]; rows: T[]; watermark: Watermark; /** false = switched off in Settings for this document type */ watermarkOn?: boolean }) {
+export async function exportPdf<T>(opts: {
+  fileName: string;
+  title: string;
+  subtitle?: string;
+  columns: ExportColumn<T>[];
+  rows: T[];
+  watermark: Watermark;
+  /** false = switched off in Settings for this document type */
+  watermarkOn?: boolean;
+  /** Rows shown bold on a tint, as a group heading. */
+  groupRow?: (row: T) => boolean;
+  /** Columns aligned right (numbers), by header. */
+  rightAligned?: string[];
+}) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const mark = watermarkText(opts.watermark);
@@ -63,7 +78,16 @@ export async function exportPdf<T>(opts: { fileName: string; title: string; subt
     body: opts.rows.map((r) => opts.columns.map((c) => c.value(r) ?? "")),
     styles: { font: "helvetica", fontSize: 8, cellPadding: 4 },
     headStyles: { fillColor: [10, 19, 34], textColor: 255 },
-    alternateRowStyles: { fillColor: [244, 247, 252] },
+    alternateRowStyles: opts.groupRow ? undefined : { fillColor: [244, 247, 252] },
+    columnStyles: Object.fromEntries(opts.columns.map((c, i) => [i, opts.rightAligned?.includes(c.header) ? { halign: "right" as const } : {}])),
+    didParseCell: opts.groupRow
+      ? (d) => {
+          if (d.section === "body" && opts.groupRow!(opts.rows[d.row.index]!)) {
+            d.cell.styles.fontStyle = "bold";
+            d.cell.styles.fillColor = [232, 239, 250];
+          }
+        }
+      : undefined,
     margin: { left: 40, right: 40 },
   });
   const pages = doc.getNumberOfPages();

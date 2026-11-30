@@ -24,23 +24,35 @@ const pct = (n: number) => `${n.toLocaleString("en-GB", { maximumFractionDigits:
  * reseller price, the discount's effect, profit and margin, with the formula
  * written out in plain numbers.
  */
-export function PricingSimulator({ resellerId: fixed, className }: { resellerId?: string; className?: string }) {
+export function PricingSimulator({
+  resellerId: fixed,
+  initial,
+  stacked,
+  className,
+}: {
+  resellerId?: string;
+  /** Pre-fill: a reseller id or "direct", a country, a network; `planId` + `gb`: a package template (its sponsor's prices, its discount, its data). */
+  initial?: { resellerId?: string; iso2?: string; networkId?: string | null; planId?: string; sponsor?: "SP05" | "SP06"; gb?: number };
+  /** One column (side panel). */
+  stacked?: boolean;
+  className?: string;
+}) {
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
-  const countries = useResource(() => catalogueApi.listCoverageCountries({}), ["sim-countries"]);
-  const [resellerId, setResellerId] = useState<string>(fixed ?? "r1");
-  const [iso2, setIso2] = useState("IT");
-  const [networkId, setNetworkId] = useState<string>("all");
-  const [amount, setAmount] = useState("1");
+  const countries = useResource(() => catalogueApi.listCoverageCountries({ scope: "all" }), ["sim-countries"]);
+  const [resellerId, setResellerId] = useState<string>(fixed ?? initial?.resellerId ?? "r1");
+  const [iso2, setIso2] = useState(initial?.iso2 ?? "IT");
+  const [networkId, setNetworkId] = useState<string>(initial?.networkId ?? "all");
+  const [amount, setAmount] = useState(initial?.gb ? String(initial.gb) : "1");
   const [unit, setUnit] = useState<"MB" | "GB">("GB");
   const bytes = Math.max(0, Math.round((Number(amount) || 0) * BYTES[unit]));
   const reseller = fixed ?? resellerId;
-  const { data } = useResource(() => financeApi.simulate({ resellerId: reseller, iso2, networkId: networkId === "all" ? null : networkId, bytes }), [reseller, iso2, networkId, bytes], bytes > 0);
-  const country = useResource(() => catalogueApi.getCoverageCountry(iso2), [iso2]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const { data } = useResource(() => financeApi.simulate({ resellerId: reseller, iso2, networkId: networkId === "all" ? null : networkId, bytes, planId: initial?.planId ?? null, sponsor: initial?.sponsor ?? null }), [reseller, iso2, networkId, bytes, initial?.planId, initial?.sponsor], bytes > 0);
+  const country = useResource(() => catalogueApi.getCoverageCountry(iso2, { scope: "all", sponsor: initial?.sponsor ?? "SP05" }), [iso2, initial?.sponsor]);
+  const [picked, setPicked] = useState<string | null>(initial?.networkId ?? null);
   const focus: SimulationLine | undefined = useMemo(() => data?.lines.find((l) => l.networkId === picked) ?? data?.lines[Math.floor((data.lines.length - 1) / 2)], [data, picked]);
 
   return (
-    <div className={cn("grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]", className)}>
+    <div className={cn("grid gap-4", !stacked && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]", className)}>
       <GlassCard className="flex flex-col gap-4">
         <div className="grid gap-3 sm:grid-cols-2">
           {!fixed ? (
@@ -102,7 +114,7 @@ export function PricingSimulator({ resellerId: fixed, className }: { resellerId?
                 {(country.data?.networks ?? [])
                   .filter((n) => n.pricePerMb !== null)
                   .map((n) => (
-                    <SelectItem key={n.id} value={n.id}>
+                    <SelectItem key={n.id} value={n.id.split("@")[0]!}>
                       {n.operator}
                     </SelectItem>
                   ))}
@@ -202,7 +214,7 @@ export function PricingSimulator({ resellerId: fixed, className }: { resellerId?
         )}
         <p className="mt-auto text-small text-fg-3">
           Price per MB = Yesim €/MB × (1 + markup) × (1 − discount). The same formula prices the price list, rates every usage charge and builds the statements and the profit
-          report. A plan-specific discount, where one exists, replaces the reseller-wide discount used here.
+          report. A template-specific discount, where one exists, replaces the reseller-wide discount used here.
         </p>
       </GlassCard>
     </div>

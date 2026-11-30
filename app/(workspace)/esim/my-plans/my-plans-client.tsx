@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
 import { useId, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
@@ -38,13 +39,13 @@ export function MyPlansClient() {
   return (
     <FitPage>
       <PageHeader
-        title="My plans"
-        description="Name plans your way and note what you charge your customers. You're still billed per MB used at your prices."
+        title="My package templates"
+        description="Name package templates your way and note what you charge your customers. You're still billed per MB used at your prices."
         actions={
           canEdit ? (
             <Button onClick={() => setEditing(null)}>
               <Plus strokeWidth={1.75} />
-              New plan
+              New template
             </Button>
           ) : null
         }
@@ -58,7 +59,7 @@ export function MyPlansClient() {
         </div>
       ) : !plans.data?.length ? (
         <GlassCard>
-          <EmptyState illustration="sim" title="No plans of your own yet" description="Give a plan your own name and selling price, then sell it like any other." action={canEdit ? <Button onClick={() => setEditing(null)}>New plan</Button> : undefined} />
+          <EmptyState illustration="sim" title="No package templates of your own yet" description="Give a package template your own name and selling price, then sell it like any other." action={canEdit ? <Button onClick={() => setEditing(null)}>New template</Button> : undefined} />
         </GlassCard>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -70,7 +71,15 @@ export function MyPlansClient() {
                   <div className="min-w-0">
                     <h2 className="truncate text-section font-semibold">{p.name}</h2>
                     <p className="text-small text-fg-3">
-                      Based on {p.planName} · {p.zoneName}
+                      Based on{" "}
+                      {b ? (
+                        <Link href={`/esim/my-plans/templates/${p.planId}`} className="text-fg-2 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-primary">
+                          {p.planName}
+                        </Link>
+                      ) : (
+                        <span title="This package template is no longer offered">{p.planName} (no longer offered)</span>
+                      )}{" "}
+                      · {p.zoneName}
                     </p>
                   </div>
                   <StatusChip status={PLAN_STATUS[p.status]} />
@@ -82,7 +91,7 @@ export function MyPlansClient() {
                     <dd className="text-body font-medium">{formatPlanData(p.dataBytes)}</dd>
                   </div>
                   <div>
-                    <dt className="text-small text-fg-3">Validity</dt>
+                    <dt className="text-small text-fg-3">Valid (days)</dt>
                     <dd className="text-body font-medium">{p.validityDays} days</dd>
                   </div>
                   <div>
@@ -122,12 +131,12 @@ export function MyPlansClient() {
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
-        title={`Remove ${removing?.name ?? "plan"}?`}
-        description="It won't be offered when selling any more. eSIMs already sold keep their plan."
-        confirmLabel="Remove plan"
+        title={`Remove ${removing?.name ?? "template"}?`}
+        description="It won't be offered when selling any more. eSIMs already sold keep their package."
+        confirmLabel="Remove template"
         destructive
         onConfirm={async () => {
-          const r = await run(() => catalogueApi.deleteResellerPlan(removing!.id), { success: "Plan removed" });
+          const r = await run(() => catalogueApi.deleteResellerPlan(removing!.id), { success: "Template removed" });
           if (r.ok) setRemoving(null);
         }}
       />
@@ -147,14 +156,14 @@ function ResellerPlanForm({ plan, options, onDone }: { plan: ResellerPlan | null
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{plan ? `Edit ${plan.name}` : "New plan"}</DialogTitle>
+        <DialogTitle>{plan ? `Edit ${plan.name}` : "New template"}</DialogTitle>
         <DialogDescription>The selling price is for your records; you&apos;re billed per MB used.</DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-4">
         <Field id={`${id}-base`} label="Based on">
           <Select value={planId} onValueChange={setPlanId}>
             <SelectTrigger id={`${id}-base`}>
-              <SelectValue placeholder="Choose a plan" />
+              <SelectValue placeholder="Choose a package template" />
             </SelectTrigger>
             <SelectContent>
               {options.map((o) => (
@@ -187,7 +196,7 @@ function ResellerPlanForm({ plan, options, onDone }: { plan: ResellerPlan | null
             if (r.ok) onDone();
           }}
         >
-          {plan ? "Save plan" : "Create plan"}
+          {plan ? "Save template" : "Create template"}
         </Button>
       </DialogFooter>
     </>

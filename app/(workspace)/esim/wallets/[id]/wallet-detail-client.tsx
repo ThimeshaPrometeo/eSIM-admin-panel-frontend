@@ -120,7 +120,7 @@ function AdjustForm({ wallet, onDone }: { wallet: Wallet; onDone: () => void }) 
           onClick={async () => {
             const r = await run(() => walletsApi.createWalletAdjustment(wallet.id, { direction, amount: n, description }), {
               success: direction === "credit" ? "Wallet credited" : "Wallet adjusted",
-              description: (e) => (e.plansFunded ? `${e.plansFunded} waiting plan${e.plansFunded > 1 ? "s" : ""} funded.` : undefined),
+              description: (e) => (e.plansFunded ? `${e.plansFunded} waiting package${e.plansFunded > 1 ? "s" : ""} funded.` : undefined),
             });
             if (r.ok) onDone();
           }}

@@ -44,7 +44,7 @@ export function OrderDetailClient({ id }: { id: string }) {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-title font-semibold">{o.type === "new_esim" ? "New eSIM" : "Add plan"}: {o.planName}</h1>
+                <h1 className="text-title font-semibold">{o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package"}: {o.planName}</h1>
                 <StatusChip status={ORDER_STATUS[o.status]} />
               </div>
               <p className="mt-1 font-mono text-small text-fg-3">{o.id.toUpperCase()}</p>
@@ -113,7 +113,7 @@ function ResolveForm({ orderId, outcome, onDone }: { orderId: string; outcome: "
       <DialogHeader>
         <DialogTitle>{outcome === "completed" ? "Resolve as completed" : "Resolve as failed"}</DialogTitle>
         <DialogDescription>
-          {outcome === "completed" ? "Enter the ICCID the supplier gave this plan. It's checked with the supplier before the order completes." : "The hold is released; nothing was charged."}
+          {outcome === "completed" ? "Enter the ICCID the supplier gave this package. It's checked with the supplier before the order completes." : "The hold is released; nothing was charged."}
         </DialogDescription>
       </DialogHeader>
       {outcome === "completed" ? (

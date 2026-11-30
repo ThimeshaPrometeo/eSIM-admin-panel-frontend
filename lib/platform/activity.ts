@@ -19,7 +19,7 @@ export function activityText(e: ActivityEvent): string {
     case "installed":
       return `${e.country} · eSIM installed`;
     case "activated":
-      return `${e.country} · Plan activated`;
+      return `${e.country} · Package activated`;
     case "on5g":
       return `${e.country} · Now on 5G`;
     case "usage":

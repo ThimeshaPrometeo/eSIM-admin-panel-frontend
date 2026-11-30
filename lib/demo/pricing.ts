@@ -12,7 +12,8 @@
 import { isPriced, type Network } from "@/lib/platform/coverage";
 import { BYTES } from "@/lib/platform/units";
 import type { PriceRange } from "@/lib/platform/types";
-import { zoneNetworks } from "./catalogue";
+import type { SponsorId } from "@/lib/platform/sponsors";
+import { sponsorCost, zoneNetworks, zoneSponsor } from "./catalogue";
 import type { DPlan, DState } from "./model";
 
 /** Who is buying: a reseller (their markup and discount) or the house (direct sale, at cost). */
@@ -32,16 +33,23 @@ export function markupFor(s: DState, resellerId: string): number {
   return s.resellers.find((r) => r.id === resellerId)?.markupPercent ?? s.settings.defaultMarkupPercent;
 }
 
-/** The buyer's price per MB on a network (null when the network has no price). */
-export function buyerPricePerMb(s: DState, buyer: Buyer, network: Network, planId: string | null): number | null {
+/** The sponsor whose prices apply: the template's (its zone's), else the one asked for, else SP05. */
+export function sponsorOf(s: DState, planId: string | null, sponsor?: SponsorId | null): SponsorId {
+  const plan = planId ? s.plans.find((p) => p.id === planId) : undefined;
+  return plan ? zoneSponsor(plan.zoneId) : (sponsor ?? "SP05");
+}
+
+/** The buyer's price per MB on a network (null when the network has no price), in the template's (or the given) sponsor's prices. */
+export function buyerPricePerMb(s: DState, buyer: Buyer, network: Network, planId: string | null, sponsor?: SponsorId | null): number | null {
   if (!isPriced(network)) return null;
-  if (buyer.kind === "house") return network.costPerMb!;
-  return pricePerMb(network.costPerMb!, markupFor(s, buyer.resellerId), discountFor(s, buyer.resellerId, planId));
+  const cost = sponsorCost(network, sponsorOf(s, planId, sponsor))!;
+  if (buyer.kind === "house") return cost;
+  return pricePerMb(cost, markupFor(s, buyer.resellerId), discountFor(s, buyer.resellerId, planId));
 }
 
 /** Customer price for direct sales (retail markup). */
-export function retailPricePerMb(s: DState, network: Network): number | null {
-  return isPriced(network) ? pricePerMb(network.costPerMb!, s.settings.retailMarkupPercent, 0) : null;
+export function retailPricePerMb(s: DState, network: Network, sponsor: SponsorId = "SP05"): number | null {
+  return isPriced(network) ? pricePerMb(sponsorCost(network, sponsor)!, s.settings.retailMarkupPercent, 0) : null;
 }
 
 export function range(values: number[]): PriceRange | null {
@@ -61,11 +69,6 @@ export function holdFor(s: DState, plan: DPlan, buyer: Buyer): number {
   if (plan.holdOverride !== null) return plan.holdOverride;
   const r = planPerMbRange(s, plan, buyer);
   return r ? round2((plan.dataBytes / BYTES.MB) * r.max) : 0;
-}
-
-export function zoneUsable(zoneId: string): boolean {
-  const nets = zoneNetworks(zoneId);
-  return nets.length > 0 && nets.every(isPriced);
 }
 
 export function round2(n: number) {

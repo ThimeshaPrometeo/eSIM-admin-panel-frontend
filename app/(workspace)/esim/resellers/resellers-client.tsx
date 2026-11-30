@@ -53,7 +53,7 @@ export function ResellersClient() {
       cell: (r) => (toNumber(r.wallet.outstanding) > 0 ? <span className="font-medium text-danger">{formatMoney(r.wallet.outstanding)}</span> : <span className="text-fg-3">—</span>),
       sortValue: (r) => toNumber(r.wallet.outstanding),
     },
-    { id: "waiting", header: "Waiting plans", align: "right", cell: (r) => r.wallet.waitingPlans || <span className="text-fg-3">—</span>, sortValue: (r) => r.wallet.waitingPlans, defaultHidden: true },
+    { id: "waiting", header: "Waiting packages", align: "right", cell: (r) => r.wallet.waitingPlans || <span className="text-fg-3">—</span>, sortValue: (r) => r.wallet.waitingPlans, defaultHidden: true },
     { id: "esims", header: "eSIMs", align: "right", cell: (r) => r.esimCount, sortValue: (r) => r.esimCount },
     { id: "assistants", header: "Assistants", align: "right", cell: (r) => r.assistantCount, sortValue: (r) => r.assistantCount },
   ];

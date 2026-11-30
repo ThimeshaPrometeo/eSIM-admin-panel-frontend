@@ -4,6 +4,7 @@ import { useId, useState, type ReactNode } from "react";
 import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
@@ -49,10 +50,32 @@ function SettingsForm({ initial, readOnly }: { initial: TenantSettings; readOnly
         <Section title="Pricing" description="Reseller price per MB = Yesim €/MB × (1 + markup) × (1 − discount).">
           <NumberField label="Default markup for new resellers" suffix="%" value={v.defaultMarkupPercent} onChange={num("defaultMarkupPercent")} readOnly={readOnly} hint="Each reseller's own markup is set on their page." />
           <NumberField label="Retail markup for direct sales" suffix="%" value={v.retailMarkupPercent} onChange={num("retailMarkupPercent")} readOnly={readOnly} hint="The price direct customers pay over Yesim cost." />
-          <NumberField label="Price spread warning" suffix="×" value={v.spreadWarningRatio} onChange={num("spreadWarningRatio")} readOnly={readOnly} hint="Warn on a plan when its dearest network costs this many times its cheapest." />
+          <NumberField label="Price spread warning" suffix="×" value={v.spreadWarningRatio} onChange={num("spreadWarningRatio")} readOnly={readOnly} hint="Warn on a package template when its dearest network costs this many times its cheapest." />
+          <ChoiceField
+            label="Price list updates"
+            hint="Import the CSV from the supplier portal when the API can't read the price list."
+            value={v.priceListUpdateMethod}
+            onChange={(x) => setV((s) => ({ ...s, priceListUpdateMethod: x }))}
+            readOnly={readOnly}
+            options={[
+              { value: "sync", label: "Sync from Yesim" },
+              { value: "csv_import", label: "Import CSV" },
+            ]}
+          />
+          <ChoiceField
+            label="Package templates are created"
+            hint="Through the supplier API, or by hand in the OCS portal (Prepaid package management): the wizard then shows the values to copy, and Sync from OCS brings the template in."
+            value={v.templateWriteMethod}
+            onChange={(x) => setV((s) => ({ ...s, templateWriteMethod: x }))}
+            readOnly={readOnly}
+            options={[
+              { value: "api", label: "Through the API" },
+              { value: "ocs_portal", label: "In the OCS portal" },
+            ]}
+          />
         </Section>
-        <Section title="Billing" description="Holds, waiting plans and wallet warnings.">
-          <NumberField label="Cancel unfunded plans after" suffix="days" value={v.waitingPlanCancelDays} onChange={num("waitingPlanCancelDays")} readOnly={readOnly} />
+        <Section title="Billing" description="Holds, waiting packages and wallet warnings.">
+          <NumberField label="Cancel unfunded packages after" suffix="days" value={v.waitingPlanCancelDays} onChange={num("waitingPlanCancelDays")} readOnly={readOnly} />
           <NumberField label="Low wallet warning below" prefix="€" value={v.lowWalletThreshold} onChange={num("lowWalletThreshold")} readOnly={readOnly} />
           <NumberField label="House wallet warning below" prefix="€" value={v.houseWalletLowThreshold} onChange={num("houseWalletLowThreshold")} readOnly={readOnly} />
         </Section>
@@ -124,6 +147,8 @@ function pick(s: Editable | TenantSettings): Editable {
     stockRunwayCriticalDays: s.stockRunwayCriticalDays,
     watermark: { ...s.watermark },
     taxWording: s.taxWording,
+    priceListUpdateMethod: s.priceListUpdateMethod,
+    templateWriteMethod: s.templateWriteMethod,
   };
 }
 
@@ -152,6 +177,30 @@ function NumberField({ label, value, onChange, readOnly, hint, prefix, suffix }:
         <Input id={id} inputMode="decimal" value={String(value)} readOnly={readOnly} onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))} className={`${prefix ? "pl-7" : ""} ${suffix ? "pr-14" : ""} text-right tabular`} />
         {suffix ? <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-small text-fg-3">{suffix}</span> : null}
       </span>
+    </div>
+  );
+}
+
+function ChoiceField<V extends string>({ label, hint, value, onChange, readOnly, options }: { label: string; hint?: string; value: V; onChange: (v: V) => void; readOnly: boolean; options: { value: V; label: string }[] }) {
+  const id = useId();
+  return (
+    <div className="grid items-center gap-2 sm:grid-cols-[1fr_180px]">
+      <label htmlFor={id} className="text-body">
+        {label}
+        {hint ? <span className="block text-small text-fg-3">{hint}</span> : null}
+      </label>
+      <Select value={value} onValueChange={(x) => onChange(x as V)} disabled={readOnly}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }

@@ -117,7 +117,7 @@ function planMix<P extends { id: string; name: string }>(plans: P[], value: (p: 
   const colors = colorMap(top.map((p) => p.id));
   const other = ranked.slice(5).reduce((a, p) => a + value(p), 0);
   const slices: DonutSlice[] = top.filter((p) => value(p) > 0).map((p) => ({ key: p.id, label: p.name, value: value(p) }));
-  if (other > 0) slices.push({ key: "other", label: "Other plans", value: other });
+  if (other > 0) slices.push({ key: "other", label: "Other templates", value: other });
   return { slices, colorOf: (k) => colors.get(k) ?? "var(--series-other)" };
 }
 
@@ -297,6 +297,7 @@ function TenantDashboard({ data, q, fit, stale, focus }: Shared & { data: Tenant
       format={cm === "bytes" ? gb : eur0}
       nameOf={(iso) => countryName(names, iso)}
       live={data?.live ?? null}
+      signals={data?.signalCountries ?? NONE}
       generatedAt={data?.generatedAt ?? null}
       selected={focused}
       onSelect={focus}
@@ -371,14 +372,14 @@ function TenantDashboard({ data, q, fit, stale, focus }: Shared & { data: Tenant
     },
   ];
   const planCols: Col<TenantOverview["plans"][number]>[] = [
-    { key: "name", header: "Plan", align: "left", className: "w-[44%]", cell: (p) => p.name },
+    { key: "name", header: "Package template", align: "left", className: "w-[44%]", cell: (p) => p.name },
     { key: "sold", header: "Sold", cell: (p) => p.sold },
     ...(money ? [{ key: "rev", header: "Revenue", cell: (p: TenantOverview["plans"][number]) => eur0(p.revenue) }] : [{ key: "active", header: "Active", cell: (p: TenantOverview["plans"][number]) => p.active }]),
   ];
   const attention = data?.attention ?? [];
   const details = (
     <TabbedCard
-      tabs={[{ key: "attention", label: "Needs attention", badge: attention.length, tone: "warning" }, { key: "plans", label: "Plans" }, ...(money ? [{ key: "resellers" as const, label: "Resellers" }] : [])]}
+      tabs={[{ key: "attention", label: "Needs attention", badge: attention.length, tone: "warning" }, { key: "plans", label: "Templates" }, ...(money ? [{ key: "resellers" as const, label: "Resellers" }] : [])]}
       value={tab}
       onChange={setTab}
       className="h-full"
@@ -390,7 +391,7 @@ function TenantDashboard({ data, q, fit, stale, focus }: Shared & { data: Tenant
       ) : tab === "resellers" && money ? (
         <MiniTable rows={data.resellers} cols={resellerCols} rowKey={(r) => r.id} caption="Resellers by revenue" empty="No resellers in this scope" />
       ) : (
-        <MiniTable rows={data.plans} cols={planCols} rowKey={(p) => p.id} caption="Plans sold and used" empty="No plans sold or used in this period" />
+        <MiniTable rows={data.plans} cols={planCols} rowKey={(p) => p.id} caption="Package templates sold and used" empty="No packages sold or used in this period" />
       )}
     </TabbedCard>
   );
@@ -425,13 +426,13 @@ function TenantDashboard({ data, q, fit, stale, focus }: Shared & { data: Tenant
   const mix = planMix(data?.plans ?? [], (p) => (pm === "sold" ? p.sold : p.revenue), (p) => (money ? p.revenue : p.sold));
   const planCard = (
     <DonutCard
-      title="Plan mix"
+      title="Package mix"
       slices={mix.slices}
       colorOf={mix.colorOf}
       format={pm === "sold" ? (v) => Math.round(v).toLocaleString("en-GB") : eur0}
-      totalLabel={pm === "sold" ? "plans sold" : "revenue"}
-      empty="No plans sold or used in this period"
-      action={money ? <Seg label="Plan mix measure" value={planMetric} onChange={setPlanMetric} options={[["revenue", "Revenue"], ["sold", "Sold"]] as const} /> : undefined}
+      totalLabel={pm === "sold" ? "packages sold" : "revenue"}
+      empty="No packages sold or used in this period"
+      action={money ? <Seg label="Package mix measure" value={planMetric} onChange={setPlanMetric} options={[["revenue", "Revenue"], ["sold", "Sold"]] as const} /> : undefined}
       className="h-full"
     />
   );
@@ -484,7 +485,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
             { label: "Spend", value: eur0(k.spend.value) },
             { label: "Data used", value: gb(k.bytes.value) },
             { label: "Active eSIMs", value: k.activeEsims.value.toLocaleString("en-GB") },
-            { label: "Plans sold", value: plansSold.toLocaleString("en-GB") },
+            { label: "Packages sold", value: plansSold.toLocaleString("en-GB") },
           ],
           href: openUsage({}),
         }
@@ -503,7 +504,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
       />
       <KpiTile label="Data used" value={k ? gb(k.bytes.value) : ""} trend={k?.bytes} loading={!k} />
       <KpiTile label="Active eSIMs" value={k ? k.activeEsims.value.toLocaleString("en-GB") : ""} trend={k?.activeEsims} loading={!k} title="eSIMs that used data in the period" />
-      <KpiTile label="Plans sold" value={data ? plansSold.toLocaleString("en-GB") : ""} loading={!k} title="New eSIMs and added plans in the period" />
+      <KpiTile label="Packages sold" value={data ? plansSold.toLocaleString("en-GB") : ""} loading={!k} title="New eSIMs and assigned packages in the period" />
       <KpiTile
         label="Available balance"
         value={w ? eur2(w.available) : ""}
@@ -521,6 +522,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
       format={countryMetric === "bytes" ? gb : eur0}
       nameOf={(iso) => countryName(names, iso)}
       live={data?.live ?? null}
+      signals={data?.signalCountries ?? NONE}
       generatedAt={data?.generatedAt ?? null}
       selected={focused}
       onSelect={focus}
@@ -553,7 +555,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
     loadingCard
   );
   const planCols: Col<ResellerOverview["plans"][number]>[] = [
-    { key: "name", header: "Plan", align: "left", className: "w-[44%]", cell: (p) => p.name },
+    { key: "name", header: "Package template", align: "left", className: "w-[44%]", cell: (p) => p.name },
     { key: "sold", header: "Sold", cell: (p) => p.sold },
     { key: "spend", header: "Spend", cell: (p) => eur0(p.spend) },
   ];
@@ -567,7 +569,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
     <TabbedCard
       tabs={[
         { key: "attention", label: "Needs attention", badge: attention.length, tone: "warning" },
-        { key: "plans", label: "Plans" },
+        { key: "plans", label: "Templates" },
         { key: "customers", label: "Customers" },
       ]}
       value={tab}
@@ -579,7 +581,7 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
       ) : tab === "attention" ? (
         <AttentionList items={attention} />
       ) : tab === "plans" ? (
-        <MiniTable rows={data.plans} cols={planCols} rowKey={(p) => p.id} caption="Your plans" empty="No plans sold or used in this period" />
+        <MiniTable rows={data.plans} cols={planCols} rowKey={(p) => p.id} caption="Your package templates" empty="No packages sold or used in this period" />
       ) : (
         <MiniTable rows={data.customers} cols={customerCols} rowKey={(c) => c.id} caption="Top customers by spend" empty="No customer usage in this period" />
       )}
@@ -613,13 +615,13 @@ function ResellerDashboard({ data, q, fit, stale, focus }: Shared & { data: Rese
   const mix = planMix(data?.plans ?? [], (p) => (planMetric === "sold" ? p.sold : p.spend), (p) => p.spend);
   const planCard = (
     <DonutCard
-      title="Plan mix"
+      title="Package mix"
       slices={mix.slices}
       colorOf={mix.colorOf}
       format={planMetric === "sold" ? (v) => Math.round(v).toLocaleString("en-GB") : eur0}
-      totalLabel={planMetric === "sold" ? "plans sold" : "spend"}
-      empty="No plans sold or used in this period"
-      action={<Seg label="Plan mix measure" value={planMetric} onChange={setPlanMetric} options={[["spend", "Spend"], ["sold", "Sold"]] as const} />}
+      totalLabel={planMetric === "sold" ? "packages sold" : "spend"}
+      empty="No packages sold or used in this period"
+      action={<Seg label="Package mix measure" value={planMetric} onChange={setPlanMetric} options={[["spend", "Spend"], ["sold", "Sold"]] as const} />}
       className="h-full"
     />
   );

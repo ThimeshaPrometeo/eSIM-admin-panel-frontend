@@ -195,7 +195,7 @@ export const demoWallets = {
       const effect = creditWallet(c.s, w, t.amount, { type: "topup", reference: receipt, description: "Wallet top-up (bank transfer)" });
       Object.assign(t, { status: "approved", decidedAt: nowIso(), decidedBy: c.u.id, receiptNumber: receipt, outstandingPaid: effect.outstandingPaid, plansFunded: effect.plansFunded });
       audit(c, "topup.approved", "topup_request", t.id, `Top-up of ${formatMoney(t.amount)} approved`, t.resellerId);
-      const extra = [effect.outstandingPaid ? `${formatMoney(effect.outstandingPaid)} paid the outstanding amount.` : "", effect.plansFunded ? `${effect.plansFunded} waiting plan${effect.plansFunded > 1 ? "s" : ""} funded.` : ""].filter(Boolean).join(" ");
+      const extra = [effect.outstandingPaid ? `${formatMoney(effect.outstandingPaid)} paid the outstanding amount.` : "", effect.plansFunded ? `${effect.plansFunded} waiting package${effect.plansFunded > 1 ? "s" : ""} funded.` : ""].filter(Boolean).join(" ");
       notify(c.s, resellerAudience(c.s, t.resellerId), "Top-up approved", `${formatMoney(t.amount)} was added to your wallet. ${extra}`.trim(), "/esim/wallet");
       return topupView(c.s, t);
     }),

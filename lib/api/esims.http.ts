@@ -7,6 +7,7 @@ const idem = (key: string) => ({ "Idempotency-Key": key });
 export const httpEsims: EsimsApi = {
   listEsims: (f = {}) => apiFetch<Page<Esim>>("/esims", { query: { ...f, status: f.status === "SUSPENDED_ANY" ? "SUSPENDED" : f.status } }),
   getEsim: (id) => apiFetch<EsimDetail>(`/esims/${id}`),
+  setRenewals: (renewalId, action) => apiFetch<{ status: "running" | "stopped" | "finished"; nextOn: string | null }>(`/renewals/${renewalId}/${action}`, { method: "POST" }),
   getEsimCredentials: (id) => apiFetch<EsimCredentials>(`/esims/${id}/credentials`),
   getEsimActivity: (id) => apiFetch<Page<EsimActivity>>(`/esims/${id}/activity`, { query: { pageSize: 100 } }).then((p) => p.data),
   getEsimUsage: (id, period) =>

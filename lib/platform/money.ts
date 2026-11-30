@@ -30,8 +30,7 @@ export function formatSignedMoney(m: Money | number): string {
 /** Per-MB price with 4–6 significant digits: "€0.002584". */
 export function formatPerMb(n: number | null | undefined): string {
   if (n === null || n === undefined) return "Unavailable";
-  const sig = n >= 0.01 ? 4 : n >= 0.001 ? 4 : 3;
-  return `€${Number(n.toPrecision(sig)).toLocaleString("en-GB", { maximumFractionDigits: 6, minimumFractionDigits: 2 })}`;
+  return `€${Number(n.toPrecision(4)).toLocaleString("en-GB", { maximumFractionDigits: 8, minimumFractionDigits: 2 })}`;
 }
 
 /** Per-GB price with 2 decimals: "€2.65". */

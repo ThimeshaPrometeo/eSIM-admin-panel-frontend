@@ -1,18 +1,18 @@
 "use client";
 
+import { SPONSORS, type SponsorId } from "@/lib/platform/sponsors";
 import { useSearchParams } from "next/navigation";
-import { FitPage, FitScroll } from "@/components/platform/fit-page";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PricingSimulator } from "@/components/platform/pricing-simulator";
-import { BreakdownTab, HistoryTab } from "./price-tabs";
-import { useMemo, useState } from "react";
-import { FileDown, RefreshCw, Sheet } from "lucide-react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowRight, ArrowUp, FileDown, FileUp, RefreshCw, Send, Sheet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { DataTable, type Column } from "@/components/platform/data-table";
-import { FilterSelect, ResellerSelect, SearchInput } from "@/components/platform/fields";
-import { NetworkBadges } from "@/components/platform/network-badges";
-import { PageHeader } from "@/components/platform/primitives";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FilterSelect, SearchInput } from "@/components/platform/fields";
+import { FitPage } from "@/components/platform/fit-page";
+import { ImportPriceListDialog, SendPriceListDialog, SimulateSheet, type SimulateTarget } from "@/components/platform/price-list-dialogs";
+import { PriceListTable } from "@/components/platform/price-list-table";
+import { EmptyState, PageHeader } from "@/components/platform/primitives";
 import { usePlatform } from "@/contexts/platform-context";
 import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
@@ -20,161 +20,40 @@ import { useResource } from "@/hooks/use-resource";
 import { logDownload } from "@/lib/api/audit";
 import { catalogueApi } from "@/lib/api/catalogue";
 import { errorMessage } from "@/lib/api/errors";
-import { exportPdf, exportXlsx, type ExportColumn } from "@/lib/exports";
-import { countryFlag } from "@/lib/platform/coverage";
-import { formatDateTime, formatRelative } from "@/lib/platform/dates";
-import { formatPerGb, formatPerMb } from "@/lib/platform/money";
-import type { PriceListRow } from "@/lib/platform/types";
+import { peopleApi } from "@/lib/api/people";
+import { formatDate, formatDateTime, formatRelative } from "@/lib/platform/dates";
+import { formatPerGb } from "@/lib/platform/money";
+import { filterPriceRows, formatPercent, groupByCountry, type Sort } from "@/lib/platform/price-list";
+import type { PriceList } from "@/lib/platform/types";
+import { exportPriceList } from "@/lib/price-list-export";
+import { HistoryTab } from "./price-tabs";
 
-const perGb = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 1024 * 100) / 100);
-const perMb = (n: number | null | undefined) => (n === null || n === undefined ? null : Number(n.toPrecision(4)));
-
-/** Price list (spec 8.13): per country and network, the viewer's prices; admins also cost, retail and a reseller's prices. */
+/**
+ * Price list (spec 8.13, 8.32). Admin/staff: per country and network, supplier
+ * cost → markup → discount → price → profit and margin, for retail (direct
+ * sales) or one reseller; a simulator per row; send a reseller their list;
+ * the supplier price history. Resellers and assistants: their own prices.
+ */
 export function PriceListClient() {
   const { me } = usePlatform();
   const { isTenant, rules } = usePermission();
-  const [q, setQ] = useState("");
-  const [zone, setZone] = useState<string | null>(null);
-  const [tech, setTech] = useState<"5g" | "4g" | null>(null);
-  const [resellerId, setResellerId] = useState<string | null>(null);
-  const { data, loading, error } = useResource(() => catalogueApi.getCurrentPriceList({ resellerId }), [resellerId]);
-  const { run, pending } = useAction();
-  const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
   const params = useSearchParams();
-  const [tab, setTab] = useState(() => (["breakdown", "simulator", "history"].includes(params.get("tab") ?? "") ? params.get("tab")! : "prices"));
+  const [tab, setTab] = useState(() => (params.get("tab") === "history" ? "history" : "prices"));
+  const [historyVersion, setHistoryVersion] = useState<number | null>(null);
+  const [resellerId, setResellerId] = useState<string | null>(null);
+  // network prices belong to a sponsor: all sponsors (a row per network and sponsor) or one
+  const [sponsor, setSponsor] = useState<SponsorId | null>(null);
+  const { data, loading, error } = useResource(() => catalogueApi.getCurrentPriceList({ resellerId, sponsor }), [resellerId, sponsor]);
+  const { run, pending } = useAction();
+  const [importing, setImporting] = useState(false);
+  const canUpdate = rules.canSyncPriceList(me);
 
-  const zones = useMemo(() => [...new Set((data?.rows ?? []).flatMap((r) => r.zones))].sort(), [data]);
-  const rows = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return (data?.rows ?? []).filter(
-      (r) =>
-        r.iso2 !== "--" &&
-        (!term || r.country.toLowerCase().includes(term) || r.operator.toLowerCase().includes(term) || r.mccMnc.includes(term) || r.tadigs.some((t) => t.toLowerCase().includes(term))) &&
-        (!zone || r.zones.includes(zone)) &&
-        (tech !== "5g" || r.nr) &&
-        (tech !== "4g" || r.lte),
-    );
-  }, [data, q, zone, tech]);
-
-  const reseller = data?.resellerName;
-  const columns: Column<PriceListRow>[] = [
-    {
-      id: "country",
-      header: "Country",
-      cell: (r) => (
-        <span className="flex items-center gap-2">
-          <span className="text-[16px]">{countryFlag(r.iso2)}</span>
-          {r.country}
-        </span>
-      ),
-      sortValue: (r) => r.country,
-      hideable: false,
-    },
-    { id: "network", header: "Network", cell: (r) => r.operator, sortValue: (r) => r.operator, className: "whitespace-normal min-w-36" },
-    { id: "tech", header: "Technology", cell: (r) => <NetworkBadges lte={r.lte} fiveG={r.nr} volte={r.volte} /> },
-    { id: "mccmnc", header: "MCC-MNC", cell: (r) => <span className="font-mono text-small text-fg-2">{r.mccMnc}</span>, defaultHidden: true },
-    ...(isTenant
-      ? [
-          // with a reseller picked, their prices replace the supplier €/MB column (it stays in the exports)
-          ...(reseller ? [] : [{ id: "cost", header: "Supplier €/MB", align: "right" as const, cell: (r: PriceListRow) => formatPerMb(r.costPerMb), sortValue: (r: PriceListRow) => r.costPerMb ?? null }]),
-          { id: "costgb", header: "Supplier €/GB", align: "right" as const, cell: (r: PriceListRow) => formatPerGb(r.costPerMb), sortValue: (r: PriceListRow) => r.costPerMb ?? null },
-          { id: "retail", header: "Retail €/GB", align: "right" as const, cell: (r: PriceListRow) => formatPerGb(r.retailPricePerMb), sortValue: (r: PriceListRow) => r.retailPricePerMb ?? null, defaultHidden: true },
-          ...(reseller
-            ? [
-                { id: "rmb", header: "Reseller €/MB", align: "right" as const, cell: (r: PriceListRow) => formatPerMb(r.resellerPricePerMb), sortValue: (r: PriceListRow) => r.resellerPricePerMb ?? null },
-                { id: "rgb", header: "Reseller €/GB", align: "right" as const, cell: (r: PriceListRow) => <span className="font-medium">{formatPerGb(r.resellerPricePerMb)}</span>, sortValue: (r: PriceListRow) => r.resellerPricePerMb ?? null },
-              ]
-            : []),
-        ]
-      : [
-          { id: "mb", header: "Price per MB", align: "right" as const, cell: (r: PriceListRow) => formatPerMb(r.pricePerMb), sortValue: (r: PriceListRow) => r.pricePerMb },
-          { id: "gb", header: "Price per GB", align: "right" as const, cell: (r: PriceListRow) => <span className={r.pricePerMb === null ? "text-fg-3" : "font-medium"}>{formatPerGb(r.pricePerMb)}</span>, sortValue: (r: PriceListRow) => r.pricePerMb },
-        ]),
-    { id: "zones", header: "Zones", cell: (r) => <span className="text-small text-fg-2">{r.zones.join(", ")}</span>, defaultHidden: true },
-  ];
-
-  const exportCols: ExportColumn<PriceListRow>[] = [
-    { header: "Country", value: (r) => r.country, width: 22 },
-    { header: "ISO", value: (r) => r.iso2, width: 6 },
-    { header: "Network", value: (r) => r.operator, width: 30 },
-    { header: "MCC-MNC", value: (r) => r.mccMnc, width: 12 },
-    { header: "4G", value: (r) => (r.lte ? "Yes" : "No"), width: 6 },
-    { header: "5G", value: (r) => (r.nr ? "Yes" : "No"), width: 6 },
-    { header: "VoLTE", value: (r) => (r.volte ? "Yes" : "No"), width: 7 },
-    ...(isTenant
-      ? [
-          { header: "Supplier €/MB", value: (r: PriceListRow) => perMb(r.costPerMb), width: 14 },
-          { header: "Supplier €/GB", value: (r: PriceListRow) => perGb(r.costPerMb), width: 14 },
-          ...(reseller
-            ? [
-                { header: `${reseller} €/MB`, value: (r: PriceListRow) => perMb(r.resellerPricePerMb), width: 16 },
-                { header: `${reseller} €/GB`, value: (r: PriceListRow) => perGb(r.resellerPricePerMb), width: 16 },
-              ]
-            : []),
-        ]
-      : [
-          { header: "Price per MB (€)", value: (r: PriceListRow) => perMb(r.pricePerMb), width: 16 },
-          { header: "Price per GB (€)", value: (r: PriceListRow) => perGb(r.pricePerMb), width: 16 },
-        ]),
-  ];
-
-  const doExport = async (kind: "xlsx" | "pdf") => {
-    if (!me || !data) return;
-    setExporting(kind);
-    const base = `price-list-${new Date().toISOString().slice(0, 10)}`;
-    try {
-      if (kind === "xlsx") await exportXlsx(`${base}.xlsx`, "Price list", exportCols, rows);
-      else
-        await exportPdf({
-          fileName: `${base}.pdf`,
-          title: "Price list",
-          subtitle: `${isTenant ? (reseller ? `Prices for ${reseller}` : "Supplier cost") : "Your prices"} · version ${data.version} · synced ${formatDateTime(data.syncedAt)} · unavailable networks have no price`,
-          columns: exportCols,
-          rows,
-          watermark: { fullName: me.fullName, username: me.username },
-        });
-      await logDownload("price_list", kind);
-      toast.success(kind === "xlsx" ? "Excel file downloaded" : "PDF downloaded");
-    } catch (e) {
-      toast.error(errorMessage(e));
-    } finally {
-      setExporting(null);
-    }
+  const openHistory = (version: number | null) => {
+    setHistoryVersion(version);
+    setTab("history");
   };
 
-  const pricesTable = (
-      <DataTable
-        rows={data ? rows : undefined}
-        loading={loading}
-        error={error}
-        columns={columns}
-        rowKey={(r) => r.id}
-        pageSize={25}
-        defaultSort={{ id: "country" }}
-        caption="Price list"
-        toolbar={
-          <>
-            <SearchInput value={q} onChange={setQ} placeholder="Search country, network, MCC-MNC" />
-            <FilterSelect label="Zone" value={zone} onChange={setZone} all="All zones" options={zones.map((z) => ({ value: z, label: z }))} />
-            <FilterSelect label="Technology" value={tech} onChange={setTech} all="Any technology" options={[{ value: "5g", label: "5G" }, { value: "4g", label: "4G" }]} className="sm:w-40" />
-            {isTenant ? <ResellerSelect value={resellerId} onChange={setResellerId} all="No reseller" /> : null}
-          </>
-        }
-        actions={
-          <>
-            <Button variant="secondary" size="sm" disabled={!data || !!exporting} onClick={() => doExport("xlsx")}>
-              <Sheet strokeWidth={1.5} />
-              Excel
-            </Button>
-            <Button variant="secondary" size="sm" disabled={!data || !!exporting} onClick={() => doExport("pdf")}>
-              <FileDown strokeWidth={1.5} />
-              PDF
-            </Button>
-          </>
-        }
-        empty={{ title: "No networks match", description: "Try another search or filter.", illustration: "globe" }}
-      />
-  );
+  const prices = <PricesTab list={data} loading={loading} error={error} isTenant={isTenant} resellerId={resellerId} sponsor={sponsor} onSponsor={setSponsor} onOpenHistory={openHistory} />;
 
   return (
     <FitPage>
@@ -182,40 +61,289 @@ export function PriceListClient() {
         title="Price list"
         description={
           isTenant
-            ? "Supplier cost per network, the retail price for direct sales, and what any reseller pays."
+            ? "From supplier price to what each buyer pays: markup, discount, price, profit and margin per network."
             : "Your price per network. You pay per MB used, at the price of the network the phone is on."
         }
         actions={
           <>
             {data ? (
               <span className="text-small text-fg-3" title={formatDateTime(data.syncedAt)}>
-                Synced {formatRelative(data.syncedAt)} · version {data.version}
+                {data.updateMethod === "csv_import" ? "Updated" : "Synced"} {formatRelative(data.syncedAt)} · version {data.version}
               </span>
             ) : null}
-            {rules.canSyncPriceList(me) ? (
-              <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncPriceList(), { success: "Price list synced", description: "No prices changed." })}>
-                <RefreshCw strokeWidth={1.5} />
-                Sync now
-              </Button>
+            {canUpdate && data ? (
+              data.updateMethod === "csv_import" ? (
+                <Button variant="secondary" onClick={() => setImporting(true)}>
+                  <FileUp strokeWidth={1.5} />
+                  Import price list (CSV)
+                </Button>
+              ) : (
+                <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncPriceList(), { success: "Price list synced", description: "No prices changed." })}>
+                  <RefreshCw strokeWidth={1.5} />
+                  Sync now
+                </Button>
+              )
             ) : null}
           </>
         }
       />
       {isTenant ? (
         <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-          <TabsList className="self-start">
-            <TabsTrigger value="prices">Prices</TabsTrigger>
-            <TabsTrigger value="breakdown">Price breakdown</TabsTrigger>
-            <TabsTrigger value="simulator">Simulator</TabsTrigger>
-            <TabsTrigger value="history">History</TabsTrigger>
-          </TabsList>
-          <div className="mt-4 flex min-h-0 flex-1 flex-col">
-            {tab === "prices" ? pricesTable : tab === "breakdown" ? <BreakdownTab /> : tab === "simulator" ? <FitScroll><PricingSimulator /></FitScroll> : <HistoryTab />}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList>
+              <TabsTrigger value="prices">Prices</TabsTrigger>
+              <TabsTrigger value="history">History</TabsTrigger>
+            </TabsList>
+            {tab === "prices" ? <PriceForSelect value={resellerId} onChange={setResellerId} /> : null}
           </div>
+          <div className="mt-4 flex min-h-0 flex-1 flex-col">{tab === "prices" ? prices : <HistoryTab key={historyVersion ?? "latest"} initialVersion={historyVersion} />}</div>
         </Tabs>
       ) : (
-        pricesTable
+        prices
       )}
+      {canUpdate ? <ImportPriceListDialog open={importing} onOpenChange={setImporting} defaultFile={data?.importDefaultFile ?? null} /> : null}
     </FitPage>
+  );
+}
+
+function PricesTab({
+  list,
+  loading,
+  error,
+  isTenant,
+  resellerId,
+  sponsor,
+  onSponsor,
+  onOpenHistory,
+}: {
+  sponsor: SponsorId | null;
+  onSponsor: (s: SponsorId | null) => void;
+  list: PriceList | undefined;
+  loading: boolean;
+  error: unknown;
+  isTenant: boolean;
+  resellerId: string | null;
+  onOpenHistory: (version: number | null) => void;
+}) {
+  const { me } = usePlatform();
+  const [q, setQ] = useState("");
+  const [zone, setZone] = useState<string | null>(null);
+  const [tech, setTech] = useState<"5g" | "4g" | null>(null);
+  const [sort, setSort] = useState<Sort>({ key: "country", desc: false });
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  // countries a search opened that the user closed again (until the search changes)
+  const [closed, setClosed] = useState<{ q: string; set: Set<string> }>({ q: "", set: new Set() });
+  const [simulate, setSimulate] = useState<SimulateTarget | null>(null);
+  const [sending, setSending] = useState(false);
+  const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
+
+  const zones = useMemo(() => [...new Set((list?.rows ?? []).flatMap((r) => r.zones))].sort(), [list]);
+  const filtered = useMemo(() => (list ? filterPriceRows(list.rows, { q, zone, tech }) : null), [list, q, zone, tech]);
+  const groups = useMemo(() => (filtered ? groupByCountry(filtered.rows, sort) : undefined), [filtered, sort]);
+  // open: opened by hand, or by the search (unless closed again during this search)
+  const closedNow = closed.q === q ? closed.set : null;
+  const isOpen = useCallback((iso2: string) => !closedNow?.has(iso2) && (opened.has(iso2) || (filtered?.open.has(iso2) ?? false)), [opened, closedNow, filtered]);
+  const toggle = useCallback(
+    (iso2: string) => {
+      const close = isOpen(iso2);
+      setOpened((cur) => {
+        const n = new Set(cur);
+        if (close) n.delete(iso2);
+        else n.add(iso2);
+        return n;
+      });
+      setClosed((cur) => {
+        const n = new Set(cur.q === q ? cur.set : []);
+        if (close) n.add(iso2);
+        else n.delete(iso2);
+        return { q, set: n };
+      });
+    },
+    [isOpen, q],
+  );
+
+  const forName = list?.priceFor?.kind === "reseller" ? list.priceFor.name : list?.priceFor ? "Retail (direct sales)" : null;
+
+  const doExport = async (format: "xlsx" | "pdf") => {
+    if (!me || !list || !filtered) return;
+    setExporting(format);
+    try {
+      await exportPriceList({ format, list, rows: filtered.rows, audience: isTenant ? "internal" : "reseller", forName, watermark: { fullName: me.fullName, username: me.username } });
+      await logDownload("price_list", format);
+      toast.success(format === "xlsx" ? "Excel file downloaded" : "PDF downloaded");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const countries = groups?.length ?? 0;
+  const networks = filtered?.rows.length ?? 0;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <SummaryStrip list={list} isTenant={isTenant} forName={forName} onOpenHistory={onOpenHistory} />
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <SearchInput value={q} onChange={setQ} placeholder="Search country, network, MCC-MNC" />
+          <FilterSelect label="Sponsor" value={sponsor} onChange={onSponsor} all="All sponsors" options={SPONSORS.map((x) => ({ value: x.id, label: x.demoPrices ? `${x.id} (demo prices)` : x.id }))} className="sm:w-44" />
+          <FilterSelect label="Zone" value={zone} onChange={setZone} all="All zones" options={zones.map((z) => ({ value: z, label: z }))} className="sm:w-40" />
+          <FilterSelect label="Technology" value={tech} onChange={setTech} all="Any technology" options={[{ value: "5g", label: "5G" }, { value: "4g", label: "4G" }]} className="sm:w-44" />
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {isTenant ? (
+            <Button size="sm" disabled={!list} onClick={() => setSending(true)}>
+              <Send strokeWidth={1.5} />
+              Send price list
+            </Button>
+          ) : null}
+          <Button variant="secondary" size="sm" disabled={!list || !!exporting} onClick={() => doExport("xlsx")} aria-label="Download this view as Excel">
+            <Sheet strokeWidth={1.5} />
+            Excel
+          </Button>
+          <Button variant="secondary" size="sm" disabled={!list || !!exporting} onClick={() => doExport("pdf")} aria-label="Download this view as PDF">
+            <FileDown strokeWidth={1.5} />
+            PDF
+          </Button>
+        </div>
+      </div>
+
+      <PriceListTable
+        groups={groups}
+        list={list}
+        chain={isTenant}
+        isOpen={isOpen}
+        onToggle={toggle}
+        sort={sort}
+        onSort={setSort}
+        loading={loading}
+        error={error}
+        onSimulate={
+          isTenant
+            ? (iso2, networkId) => {
+                const g = groups?.find((x) => x.iso2 === iso2);
+                const row = networkId ? g?.rows.find((r) => r.id === networkId) : undefined;
+                setSimulate({ iso2, country: g?.country ?? iso2, networkId: row?.networkId ?? networkId, network: row?.operator ?? null, resellerId, forName: forName ?? "", sponsor: row?.sponsor ?? sponsor ?? "SP05" });
+              }
+            : undefined
+        }
+        empty={<EmptyState illustration="globe" title="No networks match" description="Try another search or filter." />}
+      />
+
+      <p className="-mt-1 text-small text-fg-3">
+        {list ? (
+          <>
+            {countries} {countries === 1 ? "country" : "countries"} · {networks} networks · price per GB, hover a price for the price per MB.
+            {isTenant ? " Price = supplier × (1 + markup) × (1 − discount); a template-specific discount can lower a reseller's price on packages from that template." : " Unavailable networks have no price and can't be used."}
+          </>
+        ) : (
+          " "
+        )}
+      </p>
+
+      {isTenant ? (
+        <>
+          <SimulateSheet target={simulate} onClose={() => setSimulate(null)} />
+          <SendPriceListDialog open={sending} onOpenChange={setSending} initialResellerId={resellerId} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** Admin/staff: whose prices the list shows, retail (direct sales) or one reseller. */
+function PriceForSelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+  const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
+  return (
+    <label className="flex items-center gap-2 text-small font-medium text-fg-2">
+      Price for
+      <FilterSelect
+        label="Price for"
+        value={value}
+        onChange={onChange}
+        all="Retail (direct sales)"
+        className="sm:w-60"
+        options={(resellers.data ?? []).map((r) => ({ value: r.id, label: r.status === "active" ? r.name : `${r.name} (suspended)` }))}
+      />
+    </label>
+  );
+}
+
+/** Countries priced, averages for the selected "Price for", and the latest supplier price update. */
+function SummaryStrip({ list, isTenant, forName, onOpenHistory }: { list: PriceList | undefined; isTenant: boolean; forName: string | null; onOpenHistory: (v: number | null) => void }) {
+  if (!list) return <Skeleton className="h-[68px] shrink-0" />;
+  const s = list.summary;
+  const u = list.latestUpdate;
+  const update = (
+    <Stat label="Latest price update" sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : "No changes yet"}>
+      Version {u?.version ?? list.version}
+    </Stat>
+  );
+  return (
+    <div className={`grid shrink-0 gap-2 ${isTenant ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2"}`} data-testid="price-summary">
+      <Stat label="Countries priced" sub={`${s.networksPriced} networks with a price`}>
+        {s.countriesPriced}
+      </Stat>
+      {isTenant ? (
+        <>
+          <Stat label="Average supplier price" sub="per GB, across networks">
+            {s.avgCostPerGb === null ? "—" : formatPerGb(s.avgCostPerGb / 1024)}
+          </Stat>
+          <Stat label="Average markup" sub={forName ?? ""}>
+            {formatPercent(s.avgMarkupPercent)}
+          </Stat>
+          <Stat label="Average margin" sub="profit ÷ price, after discount">
+            {formatPercent(s.avgMarginPercent)}
+          </Stat>
+          <button
+            type="button"
+            onClick={() => onOpenHistory(u?.version ?? null)}
+            className="group rounded-card text-left outline-none focus-visible:outline-2 focus-visible:outline-primary"
+            aria-label={u ? `Latest price update: version ${u.version}, ${u.rises} up and ${u.falls} down. Open in History` : "Open price history"}
+          >
+            <Stat
+              label="Latest price update"
+              interactive
+              sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : "No changes yet"}
+              action={<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />}
+            >
+              Version {u?.version ?? list.version}
+            </Stat>
+          </button>
+        </>
+      ) : (
+        update
+      )}
+    </div>
+  );
+}
+
+function UpDown({ rises, falls }: { rises: number; falls: number }) {
+  return (
+    <span className="inline-flex items-center gap-1.5" aria-label={`${rises} up, ${falls} down`}>
+      <span className="inline-flex items-center gap-0.5">
+        <ArrowUp className="size-3 text-danger" strokeWidth={2} aria-hidden="true" />
+        {rises}
+      </span>
+      <span className="inline-flex items-center gap-0.5">
+        <ArrowDown className="size-3 text-accent" strokeWidth={2} aria-hidden="true" />
+        {falls}
+      </span>
+    </span>
+  );
+}
+
+function Stat({ label, sub, children, action, interactive }: { label: string; sub: ReactNode; children: ReactNode; action?: ReactNode; interactive?: boolean }) {
+  return (
+    <div className={`glass-card flex h-full flex-col gap-0.5 !rounded-[14px] px-4 py-2.5 ${interactive ? "transition-colors group-hover:border-border-strong" : ""}`}>
+      <span className="flex items-center justify-between gap-2 whitespace-nowrap text-small text-fg-2">
+        <span className="min-w-0 truncate">{label}</span>
+        {action ? <span className="inline-flex shrink-0 items-center text-primary" aria-hidden="true">{action}</span> : null}
+      </span>
+      <span className="truncate text-section font-semibold tabular">{children}</span>
+      <span className="truncate text-small text-fg-3">{sub}</span>
+    </div>
   );
 }

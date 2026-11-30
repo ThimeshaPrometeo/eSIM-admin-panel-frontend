@@ -231,7 +231,7 @@ function TypeSection() {
             <p className="text-small text-fg-3">Section 18/26 semibold</p>
           </div>
           <div>
-            <p className="text-body">Body text explains things plainly. A plan&apos;s real cost depends on the network the phone uses, so plans show a price range plus a typical price.</p>
+            <p className="text-body">Body text explains things plainly. A package&apos;s real cost depends on the network the phone uses, so package templates show a price range plus a typical price.</p>
             <p className="text-small text-fg-3">Body 14/22</p>
           </div>
           <div>
@@ -320,7 +320,7 @@ function ButtonsSection() {
           <div>
             <SubLabel>Sizes: 36, 44, 52 and icon buttons</SubLabel>
             <div className="flex flex-wrap items-center gap-3">
-              <Button size="sm">Add plan</Button>
+              <Button size="sm">Assign package</Button>
               <Button size="md"><Download strokeWidth={1.5} /> Download QR</Button>
               <Button size="lg" arrow>Continue</Button>
               <Button size="sm" variant="secondary"><RefreshCw strokeWidth={1.5} /> Sync now</Button>
@@ -429,7 +429,7 @@ function StatusSection() {
             </div>
           </div>
           <div>
-            <SubLabel>Plan on an eSIM</SubLabel>
+            <SubLabel>Package on an eSIM</SubLabel>
             <div className="flex flex-wrap gap-2">{Object.entries(PLAN_STATE).map(([k, v]) => <StatusChip key={k} status={v} />)}</div>
           </div>
           <div>
@@ -494,7 +494,7 @@ function TableSection() {
                   <TableHead>ICCID</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Install</TableHead>
-                  <TableHead>Plan</TableHead>
+                  <TableHead>Package</TableHead>
                   <TableHead className="min-w-40">Data</TableHead>
                   <TableHead>Customer</TableHead>
                   <TableHead>Reseller</TableHead>
@@ -561,14 +561,14 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
 
       <div className="flex flex-wrap gap-3">
         <Button variant="destructive" onClick={() => setEol(true)}>Set end of life</Button>
-        <Button variant="secondary" onClick={() => setBlock(true)}><Ban strokeWidth={1.5} /> Block plan</Button>
+        <Button variant="secondary" onClick={() => setBlock(true)}><Ban strokeWidth={1.5} /> Block package</Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="secondary"><MoreHorizontal strokeWidth={1.5} /> Actions</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel>eSIM 8937…0417</DropdownMenuLabel>
-            <DropdownMenuItem><Plus /> Add plan</DropdownMenuItem>
+            <DropdownMenuItem><Plus /> Assign package</DropdownMenuItem>
             <DropdownMenuItem><Download /> Download usage</DropdownMenuItem>
             <DropdownMenuItem><ShieldCheck /> Show PIN and PUK</DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -598,8 +598,8 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
         </div>
         <div className="flex flex-col gap-3">
           {[
-            { icon: <ShieldCheck className="size-4 text-accent" strokeWidth={1.5} />, title: "Top-up approved", body: "€500.00 added. Two waiting plans started." },
-            { icon: <CreditCard className="size-4 text-warning" strokeWidth={1.5} />, title: "Plan waiting for funds", body: "Italy 3 GB starts when your wallet covers the €9.80 hold." },
+            { icon: <ShieldCheck className="size-4 text-accent" strokeWidth={1.5} />, title: "Top-up approved", body: "€500.00 added. Two waiting packages started." },
+            { icon: <CreditCard className="size-4 text-warning" strokeWidth={1.5} />, title: "Package waiting for funds", body: "3GB Italy starts when your wallet covers the €9.80 hold." },
             { icon: <Ban className="size-4 text-danger" strokeWidth={1.5} />, title: "Selling refused", body: "Pay the outstanding €14.37 first. Request a top-up." },
           ].map((t) => (
             <div key={t.title} className="glass-pop flex items-start gap-3 rounded-[14px] px-4 py-3.5">
@@ -617,7 +617,7 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
         open={eol}
         onOpenChange={setEol}
         title="Set end of life"
-        description="The eSIM stops working for good and its plans end."
+        description="The eSIM stops working for good and its packages end."
         warning="Only the supplier can reverse this. We can't re-enable the eSIM."
         typeToConfirm={{ value: "8937204016152290417", label: "Type the ICCID to confirm" }}
         requireReason
@@ -630,12 +630,12 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
       <ReasonDialog
         open={block}
         onOpenChange={setBlock}
-        title="Block plan"
-        description="The plan stops using data until it's unblocked. The hold stays in place."
-        confirmLabel="Block plan"
+        title="Block package"
+        description="The package stops using data until it's unblocked. The hold stays in place."
+        confirmLabel="Block package"
         destructive
         onConfirm={() => {
-          toast.success("Plan blocked");
+          toast.success("Package blocked");
         }}
       />
     </div>
@@ -676,7 +676,7 @@ function EsimCardSection() {
         <div className="grid items-center gap-8 py-4 md:grid-cols-2">
           <EsimCard
             iccid="8937204016152290417"
-            planName="Italy 3 GB"
+            planName="3GB Italy"
             statusLabel="Active"
             lpa="LPA:1$smdp.example.net$K2-4X7P-9QTR-8LMA"
             usedBytes={2.1 * 1024 ** 3}
@@ -684,7 +684,7 @@ function EsimCardSection() {
           />
           <EsimCard
             iccid="8937204016152291835"
-            planName="Europe 10 GB"
+            planName="Enigma No Hotspot"
             statusLabel="Active"
             lpa="LPA:1$smdp.example.net$P8-3KD2-77QZ-1MNE"
             usedBytes={8.6 * 1024 ** 3}
@@ -700,7 +700,7 @@ function EsimCardSection() {
 
 function MatrixSection() {
   return (
-    <DsSection id="matrix" title="Permission matrix" description="Grouped by the reseller navigation. Manage on turns View on; View off turns Manage off; a section switch toggles the whole section. Here the reseller can only view My plans, so Manage is greyed out with an explanation.">
+    <DsSection id="matrix" title="Permission matrix" description="Grouped by the reseller navigation. Manage on turns View on; View off turns Manage off; a section switch toggles the whole section. Here the reseller can only view My package templates, so Manage is greyed out with an explanation.">
       {(theme) => <MatrixDemo theme={theme} />}
     </DsSection>
   );

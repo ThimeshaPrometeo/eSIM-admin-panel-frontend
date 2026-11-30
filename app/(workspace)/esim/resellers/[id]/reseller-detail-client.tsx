@@ -128,25 +128,25 @@ export function ResellerDetailClient({ id }: { id: string }) {
             <Detail label="Available">
               <span className="text-section font-semibold tabular">{formatMoney(r.wallet.available)}</span>
             </Detail>
-            <Detail label="Held for running plans">
+            <Detail label="Held for running packages">
               <span className="tabular">{formatMoney(r.wallet.reserved)}</span>
             </Detail>
             <Detail label="Outstanding">
               <span className={toNumber(r.wallet.outstanding) > 0 ? "font-medium text-danger tabular" : "text-fg-3"}>{toNumber(r.wallet.outstanding) > 0 ? formatMoney(r.wallet.outstanding) : "None"}</span>
             </Detail>
             <Detail label="Waiting for funds">
-              {r.wallet.waitingPlans ? `${r.wallet.waitingPlans} plan${r.wallet.waitingPlans > 1 ? "s" : ""} · ${formatMoney(r.wallet.waitingAmount)}` : <span className="text-fg-3">None</span>}
+              {r.wallet.waitingPlans ? `${r.wallet.waitingPlans} package${r.wallet.waitingPlans > 1 ? "s" : ""} · ${formatMoney(r.wallet.waitingAmount)}` : <span className="text-fg-3">None</span>}
             </Detail>
             {r.markupPercent !== null ? (
               <Detail label={rules.canChangeMarkup(me) ? "Markup" : "Markup (read only)"}>
                 <span className="tabular">{r.markupPercent}%</span>
               </Detail>
             ) : null}
-            <Detail label="Discount">{r.discountPercent ? `${r.discountPercent}% on all plans` : <span className="text-fg-3">None</span>}</Detail>
+            <Detail label="Discount">{r.discountPercent ? `${r.discountPercent}% on all package templates` : <span className="text-fg-3">None</span>}</Detail>
           </dl>
           {toNumber(r.wallet.outstanding) > 0 ? (
             <p className="mt-5 rounded-control border border-[color-mix(in_oklab,var(--danger)_40%,transparent)] bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-4 py-3 text-body">
-              Usage of {formatMoney(r.wallet.outstanding)} wasn&apos;t covered by the wallet. New plans are refused until a top-up pays it.
+              Usage of {formatMoney(r.wallet.outstanding)} wasn&apos;t covered by the wallet. New packages are refused until a top-up pays it.
             </p>
           ) : null}
         </GlassCard>
@@ -194,7 +194,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
             title={r.status === "active" ? `Suspend ${r.companyName}?` : `Reactivate ${r.companyName}?`}
             description={
               r.status === "active"
-                ? "The whole team loses access at once and nothing can be sold. Their eSIMs keep working; running plans keep being charged."
+                ? "The whole team loses access at once and nothing can be sold. Their eSIMs keep working; running packages keep being charged."
                 : "The reseller and their assistants can sign in and sell again."
             }
             confirmLabel={r.status === "active" ? "Suspend reseller" : "Reactivate reseller"}
@@ -269,7 +269,7 @@ function WalletTab({ reseller }: { reseller: Reseller }) {
     <div className="flex flex-col gap-6">
       <section>
         <h2 className="mb-3 text-section font-semibold">Holds</h2>
-        <HoldsTable rows={holds.data} loading={holds.loading} empty="No running or waiting plans" />
+        <HoldsTable rows={holds.data} loading={holds.loading} empty="No running or waiting packages" />
       </section>
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -311,7 +311,7 @@ function DiscountsTab({ id, onAdd }: { id: string; onAdd?: () => void }) {
   const { data, loading } = useResource(() => catalogueApi.listDiscounts(), ["discounts"]);
   const rows = (data ?? []).filter((d) => d.resellerId === id);
   const columns: Column<Discount>[] = [
-    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? "All plans", hideable: false },
+    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? "All package templates", hideable: false },
     { id: "pct", header: "Discount", align: "right", cell: (d) => `${d.percent}%` },
     { id: "since", header: "Since", cell: (d) => formatDate(d.createdAt) },
   ];

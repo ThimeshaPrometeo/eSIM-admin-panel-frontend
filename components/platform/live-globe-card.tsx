@@ -9,9 +9,6 @@ import type { LiveEvent } from "@/lib/platform/types";
 import { cn } from "@/lib/utils";
 import { LiveGlobe } from "./three/lazy";
 
-/** The tenant's home country: arcs start here. */
-const HOME = "LK";
-
 /** Ticks every few seconds (for "updated … ago" and relative times). */
 function useNow(ms: number) {
   const [now, setNow] = useState(() => Date.now());
@@ -24,8 +21,9 @@ function useNow(ms: number) {
 
 /**
  * The dashboard's live view: the globe with countries glowing by usage (the
- * chosen measure), arcs from home to where activity just happened, and the
- * newest events below. Drag to turn, scroll or pinch to zoom, hover a country
+ * chosen measure), signals travelling between this month's top countries
+ * (four at once, a new one about every second; with a country in focus
+ * they run to and from it), and the newest events below. Drag to turn, scroll or pinch to zoom, hover a country
  * for its figure. Clicking a country focuses the whole dashboard on it (the
  * caller filters every card); the globe turns to it and a spotlight shows its
  * figures, with "Show all countries" to go back. It keeps spinning on its own
@@ -42,6 +40,7 @@ export function LiveGlobeCard({
   format,
   nameOf,
   live,
+  signals,
   generatedAt,
   selected,
   onSelect,
@@ -53,6 +52,8 @@ export function LiveGlobeCard({
   format: (v: number) => string;
   nameOf: (iso2: string) => string;
   live: LiveEvent[] | null;
+  /** Top countries by data this month, most used first: the signals run among them. */
+  signals: string[];
   /** When the data was computed: "Updated 12 s ago". */
   generatedAt: string | null;
   /** The country in focus (the dashboard's country filter). */
@@ -75,16 +76,9 @@ export function LiveGlobeCard({
         .map(([k, v]) => [k, 0.3 + 0.7 * Math.sqrt(v / max)]),
     );
   }, [values]);
-  // keyed by the countries, not the list: a refresh with the same places keeps the arcs (and their pulses) running
-  const arcKey = [...new Set((live ?? []).map((e) => e.iso2))]
-    .filter((c) => c !== HOME)
-    .slice(0, 6)
-    .join(",");
-  const arcs = useMemo(
-    () =>
-      arcKey ? arcKey.split(",").map((c) => [HOME, c] as [string, string]) : [],
-    [arcKey],
-  );
+  // keyed by the countries, not the list: a refresh with the same places keeps the signals running
+  const signalKey = signals.join(",");
+  const pool = useMemo(() => (signalKey ? signalKey.split(",") : []), [signalKey]);
   const ago = generatedAt
     ? Math.max(0, Math.round((now - Date.parse(generatedAt)) / 1000))
     : null;
@@ -126,9 +120,12 @@ export function LiveGlobeCard({
       <div className="relative min-h-[120px] flex-1">
         <LiveGlobe
           mode="interactive"
+          look="map"
           live
           weights={weights}
-          arcs={arcs}
+          arcPool={pool}
+          arcHub={selected}
+          arcSlots={4}
           selectedCountry={selected}
           focusCountry={selected}
           // only countries with usage can be focused; clicking the focused one again shows all

@@ -7,12 +7,13 @@
  *
  * One row per network (duplicates in the CSV are merged). A blank data price
  * means the network is unavailable (null, never 0). Satellite rows have no
- * country (iso2 "--"). Besides the three real zones, three demo zones are
- * built only from priced networks (marked demoZone). "Europe 30" and "Asia
- * travel" leave out networks above €0.01/MB, as a travel zone would;
- * "Worldwide" keeps the full price spread. Run: pnpm build:networks
+ * country (iso2 "--"). Zones are the real ones from the supplier's zones
+ * export (TEST_LZ, ENIGMA_LZ, Italy), networks with or without a price, plus
+ * the SP06 "Orange" zone (~135 countries), derived from ENIGMA_LZ because
+ * the export only has SP05's zones (marked demoZone). Run: pnpm build:networks
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { loadSupplierZones, resolveZoneMembers } from "../lib/platform/zones";
 
 const root = new URL("../", import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), "utf8");
@@ -66,44 +67,37 @@ const networks = [...seen.values()];
 const byTadig = new Map<string, Network>();
 for (const n of networks) for (const t of n.tadigs) byTadig.set(t, n);
 
-// Real zones: membership by TADIG.
-const real = new Map<string, { id: string; name: string; ids: Set<string>; missing: string[] }>();
-for (const line of read("docs/reference/location_zones_list.csv").split("\n").slice(1)) {
-  if (!line.trim()) continue;
-  const c = parse(line);
-  const lzId = c[0]!;
-  const name = c[4] === "TEST_LZ" || c[4] === "ENIGMA_LZ" ? c[4] : c[1] === "Italy" && lzId === "79313" ? "Italy" : (c[4] ?? lzId);
-  const z = real.get(lzId) ?? { id: `lz${lzId}`, name, ids: new Set<string>(), missing: [] };
-  const n = byTadig.get(c[3] ?? "");
-  if (n) z.ids.add(n.id);
-  else z.missing.push(c[3] ?? "");
-  real.set(lzId, z);
-}
+// Real zones (TEST_LZ, ENIGMA_LZ, Italy), loaded through the same interface the
+// data layer uses for the zone commands or the portal's zones export.
+const real = await loadSupplierZones({ kind: "csv", fileName: "location_zones_list.csv", text: read("docs/reference/location_zones_list.csv") });
 
-const EUROPE = ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB", "CH", "NO"];
-const ASIA = ["LK", "IN", "MV", "TH", "MY", "SG", "ID", "VN", "JP", "KR", "AE", "HK"];
 const priced = (n: Network) => n.costPerMb !== null;
-const demo = (id: string, name: string, pick: (n: Network) => boolean) => ({
-  id,
-  name,
-  source: "demo" as const,
-  demoZone: true,
-  networkIds: networks.filter((n) => priced(n) && pick(n)).map((n) => n.id),
-  missingTadigs: [] as string[],
-});
+const supplierZones = real.map((z) => ({ id: `lz${z.supplierZoneId}`, name: z.name, sponsor: z.sponsor, source: "supplier" as const, demoZone: false, ...resolveZoneMembers(z, byTadig) }));
+
+/*
+ * The real "Orange" zone (sponsor SP06, ~135 countries) isn't in our zones
+ * export (it only has SP05's zones), so the demo derives it from ENIGMA_LZ:
+ * its 135 countries with the cheapest priced network (all of each kept
+ * country's ENIGMA_LZ networks, priced or not). Marked as a demo zone.
+ */
+const ORANGE_COUNTRIES = 135;
+const enigma = supplierZones.find((z) => z.name === "ENIGMA_LZ")!;
+const enigmaNets = enigma.networkIds.map((id) => networks.find((n) => n.id === id)!).filter((n) => n.iso2 !== "--");
+const cheapest = new Map<string, number>();
+for (const n of enigmaNets) if (priced(n)) cheapest.set(n.iso2, Math.min(cheapest.get(n.iso2) ?? Infinity, n.costPerMb!));
+const keep = new Set([...cheapest].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).slice(0, ORANGE_COUNTRIES).map(([iso]) => iso));
 
 const zones = [
-  ...[...real.values()].map((z) => ({
-    id: z.id,
-    name: z.name,
-    source: "supplier" as const,
-    demoZone: false,
-    networkIds: [...z.ids],
-    missingTadigs: z.missing,
-  })),
-  demo("z-europe30", "Europe 30", (n) => EUROPE.includes(n.iso2) && (n.costPerMb ?? 1) <= 0.01),
-  demo("z-asia", "Asia travel", (n) => ASIA.includes(n.iso2) && (n.costPerMb ?? 1) <= 0.01),
-  demo("z-world", "Worldwide", (n) => n.iso2 !== "--"),
+  ...supplierZones,
+  {
+    id: "z-orange",
+    name: "Orange",
+    sponsor: "SP06",
+    source: "demo" as const,
+    demoZone: true,
+    networkIds: enigmaNets.filter((n) => keep.has(n.iso2)).map((n) => n.id),
+    missingTadigs: [] as string[],
+  },
 ];
 
 writeFileSync(

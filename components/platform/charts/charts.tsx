@@ -191,7 +191,7 @@ export function StatusDonut({
 export function PlansSoldChart({ data }: { data: { label: string; value: number }[] }) {
   const id = cssId(useId());
   return (
-    <ChartFrame title="Plans sold" description="Count per plan">
+    <ChartFrame title="Packages sold" description="Count per package template">
       {({ animate, duration }) => (
         <ChartBox>
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, left: 4, bottom: 0 }}>

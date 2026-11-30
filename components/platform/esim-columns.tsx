@@ -28,7 +28,7 @@ export function esimColumns({ reseller }: { reseller: boolean }): Column<Esim>[]
     { id: "install", header: "Install", cell: (e) => <StatusChip status={installStatus(e.installStatus, e.installStatusRaw)} />, sortValue: (e) => e.installStatus, defaultHidden: true },
     {
       id: "plan",
-      header: "Current plan",
+      header: "Current package",
       cell: (e) => {
         const live = e.plans.filter((p) => isLive(p.state));
         const p = live[0] ?? e.plans[0];

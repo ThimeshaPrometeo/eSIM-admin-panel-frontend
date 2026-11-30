@@ -28,7 +28,7 @@ export function TopupRequestForm({ wallet, onDone }: { wallet: Wallet; onDone: (
       {need > 0 ? (
         <p className="mb-4 rounded-control border border-border bg-surface-2/60 px-3 py-2 text-small text-fg-2">
           {toNumber(wallet.outstanding) > 0 ? `${formatMoney(wallet.outstanding)} outstanding is paid first. ` : ""}
-          {wallet.waitingPlans ? `${formatMoney(wallet.waitingAmount)} starts the ${wallet.waitingPlans} waiting plan${wallet.waitingPlans > 1 ? "s" : ""}.` : ""}
+          {wallet.waitingPlans ? `${formatMoney(wallet.waitingAmount)} starts the ${wallet.waitingPlans} waiting package${wallet.waitingPlans > 1 ? "s" : ""}.` : ""}
         </p>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-2">

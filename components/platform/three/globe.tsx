@@ -13,6 +13,12 @@
  *   Light: a frosted-glass globe with darker Emerald dots and an Azure halo.
  * - Arcs between real countries hug the surface, Azure → Emerald, with light
  *   pulses travelling along them and soft ripples where they land.
+ * - Look "map" (coverage page, dashboard globe): a readable map instead of the
+ *   hero's glow. A tight, faint halo; a lighter deep-navy glass ocean; covered
+ *   countries as brighter, larger Emerald dots and uncovered land as dim slate
+ *   dots; only the hovered (Azure) and selected (bright Emerald, outlined)
+ *   country glow. Optional price colouring (`tones`: Emerald → Amber) and a
+ *   floating label at the selected country (`selectedLabel`).
  * - Modes: "hero" (sign-in: slow rotation, weighted tilt toward the mouse,
  *   faint distant particles), "interactive" (coverage: drag, zoom, hover,
  *   click, rotate to a country), "compact" (dashboard header).
@@ -20,7 +26,7 @@
  *   tab and drops to on-demand rendering when idle. Reduced motion: one static
  *   frame (dragging still works, without inertia).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
@@ -32,11 +38,22 @@ import { themeTokens, useClosestTheme, type ThemeName } from "./use-closest-them
 
 export type GlobeMode = "hero" | "interactive" | "compact";
 
-const TOKENS = ["primary", "accent", "surface-1", "surface-2", "surface-3", "text-3", "bg"] as const;
+const TOKENS = ["primary", "accent", "warning", "surface-1", "surface-2", "surface-3", "text-3", "bg"] as const;
 type Palette = Record<(typeof TOKENS)[number], string>;
 
 export type GlobeProps = {
   mode?: GlobeMode;
+  /** "default": the glowing hero style. "map": clearly readable coverage map (see above). */
+  look?: "default" | "map";
+  /**
+   * Map look, price colouring: 0 (cheapest, Emerald) to 1 (most expensive,
+   * Amber) per covered country. Countries without a tone keep the plain colour.
+   */
+  tones?: Record<string, number> | null;
+  /** Map look: a small label floating above the selected country. */
+  selectedLabel?: ReactNode;
+  /** Zoom (camera distance) to go to when `focusCountry` is set; default: keep the zoom. */
+  focusZoom?: number;
   /** ISO2 codes of covered countries. */
   lit?: string[];
   /**
@@ -59,6 +76,17 @@ export type GlobeProps = {
   landTone?: "coverage" | "all";
   /** Country pairs joined by arcs with travelling light. */
   arcs?: [string, string][];
+  /**
+   * Signals among these countries (most important first) instead of fixed
+   * `arcs`: `arcSlots` arcs run at once, staggered; each time a pulse lands
+   * its slot picks a new pair, leaning to the top countries, so the globe keeps
+   * sending to many places without jumps.
+   */
+  arcPool?: string[];
+  /** With `arcPool`: every signal starts or ends here (the country in focus). */
+  arcHub?: string | null;
+  /** With `arcPool`: arcs at once (default 8). */
+  arcSlots?: number;
   /** Rotates the globe to this country (interactive mode). */
   focusCountry?: string | null;
   selectedCountry?: string | null;
@@ -145,6 +173,7 @@ function buildDots(mode: GlobeMode, ocean = false) {
   const pos: number[] = [];
   const country: number[] = [];
   const size: number[] = [];
+  const edge: number[] = [];
   let row = 0;
   for (let lat = -89 + step / 2; lat < 89; lat += step, row++) {
     const cos = Math.cos(lat * DEG);
@@ -159,6 +188,10 @@ function buildDots(mode: GlobeMode, ocean = false) {
       country.push(c < 0 ? OCEAN : c);
       const h = ((Math.imul(row * 7919 + j, 2654435761) >>> 0) % 1000) / 1000;
       size.push(Math.max(0.55, Math.pow(cos, 0.6)) * (0.85 + 0.3 * h) * (c < 0 ? 0.7 : 1));
+      // on its country's border: a neighbour one step away belongs to another country or the sea
+      const dLon = step / Math.max(0.2, cos);
+      const onEdge = c >= 0 && [[step, 0], [-step, 0], [0, dLon], [0, -dLon]].some(([a, b]) => countryAt(lat + a!, lon + b!) !== c);
+      edge.push(onEdge ? 1 : 0);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -166,6 +199,8 @@ function buildDots(mode: GlobeMode, ocean = false) {
   g.setAttribute("aCountry", new THREE.Float32BufferAttribute(country, 1));
   g.setAttribute("aSize", new THREE.Float32BufferAttribute(size, 1));
   g.setAttribute("aLit", new THREE.Float32BufferAttribute(new Float32Array(country.length), 1));
+  g.setAttribute("aEdge", new THREE.Float32BufferAttribute(edge, 1));
+  g.setAttribute("aTone", new THREE.Float32BufferAttribute(new Float32Array(country.length), 1));
   return g;
 }
 
@@ -175,23 +210,34 @@ const dotVertex = /* glsl */ `
   attribute float aCountry;
   attribute float aLit;
   attribute float aSize;
+  attribute float aEdge;
+  attribute float aTone;
   uniform float uSize;
   uniform float uPixelRatio;
   uniform float uScale;     // canvas height / 900: dots stay proportional to the globe
   uniform float uHover;
   uniform float uSelected;
+  uniform float uLitScale;  // lit (covered) dots drawn this much larger
+  uniform float uMarkGrow;  // hovered / selected dots grow by this much
+  uniform float uOutline;   // 1 = the selected country's border dots take the outline colour
   varying float vLit;
   varying float vFacing;
   varying float vMark;
+  varying float vSel;
+  varying float vEdge;
+  varying float vTone;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     // facing toward the camera from this dot (perspective-correct)
     vFacing = dot(normalize(normalMatrix * position), normalize(-mv.xyz));
     vLit = aLit;
+    vTone = aTone;
     float hovered = 1.0 - step(0.5, abs(aCountry - uHover));
     float selected = 1.0 - step(0.5, abs(aCountry - uSelected));
+    vSel = selected;
+    vEdge = aEdge * selected * uOutline;
     vMark = max(hovered * 0.8, selected);
-    gl_PointSize = uSize * aSize * (1.0 + vMark * 0.5) * uPixelRatio * uScale * (4.0 / -mv.z);
+    gl_PointSize = uSize * aSize * mix(1.0, uLitScale, aLit) * (1.0 + vMark * uMarkGrow) * uPixelRatio * uScale * (4.0 / -mv.z);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -199,21 +245,32 @@ const dotVertex = /* glsl */ `
 const dotFragment = /* glsl */ `
   uniform vec3 uDim;
   uniform vec3 uLitColor;
-  uniform vec3 uMarkColor;
-  uniform float uGlow;      // dark: soft halo around each dot (bloom-like with additive blending)
+  uniform vec3 uToneColor;  // price colouring: lit colour → this at tone 1
+  uniform float uToneMix;   // 0 = no price colouring
+  uniform vec3 uHoverColor;
+  uniform vec3 uSelColor;
+  uniform vec3 uEdgeColor;
+  uniform float uGlow;      // soft halo around each dot (bloom-like)
+  uniform float uGlowMarked; // 1 = only hovered / selected dots glow (the "bloom threshold")
   uniform float uOpacity;
   uniform float uDimAlpha;  // how visible unlit dots are (ocean, uncovered countries)
   uniform float uSharp;     // 0 = soft dot edge (dark), 1 = crisp edge (light)
   varying float vLit;
   varying float vFacing;
   varying float vMark;
+  varying float vSel;
+  varying float vEdge;
+  varying float vTone;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float core = smoothstep(0.5, mix(0.18, 0.4, uSharp), d);
     float halo = exp(-d * d * 18.0) * uGlow;
-    vec3 col = mix(uDim, uLitColor, vLit);
-    col = mix(col, uMarkColor, vMark);
-    float a = max(core, halo * max(vLit, vMark)) * mix(uDimAlpha, 1.0, max(vLit, vMark));
+    vec3 lit = mix(uLitColor, uToneColor, vTone * uToneMix);
+    vec3 col = mix(uDim, lit, vLit);
+    col = mix(col, mix(uHoverColor, uSelColor, vSel), vMark);
+    col = mix(col, uEdgeColor, vEdge);
+    float glowOn = mix(max(vLit, vMark), vMark, uGlowMarked);
+    float a = max(core, halo * glowOn) * mix(uDimAlpha, 1.0, max(vLit, vMark));
     // fade toward the limb so the edge stays soft
     a *= smoothstep(0.04, 0.42, vFacing) * uOpacity;
     if (a < 0.004) discard;
@@ -262,12 +319,14 @@ const haloVertex = /* glsl */ `
 const haloFragment = /* glsl */ `
   uniform vec3 uColor;
   uniform float uStrength;
-  uniform float uExtent;   // halo radius in globe radii
+  uniform float uInner;    // where the halo starts (world units on the plane, 1.6 = the plane's edge)
+  uniform float uOuter;    // where it has faded out
+  uniform float uPow;      // fall-off: higher = softer, quicker fade
   varying vec2 vUv;
   void main() {
-    float r = length(vUv) * uExtent;          // 1.0 = the globe's edge
-    float t = clamp((r - 1.0) / (uExtent - 1.0), 0.0, 1.0);
-    float a = pow(1.0 - t, 3.0) * uStrength;   // wide and soft, no ring
+    float r = length(vUv) * 1.6;
+    float t = clamp((r - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);
+    float a = pow(1.0 - t, uPow) * uStrength;  // soft, no ring
     gl_FragColor = vec4(uColor, a);
   }
 `;
@@ -330,7 +389,9 @@ const arcFragment = /* glsl */ `
 // ------------------------------------------------------------------ scene --
 
 type SceneProps = Required<Pick<GlobeProps, "mode">> &
-  Omit<GlobeProps, "className" | "mode" | "tokens"> & {
+  Omit<GlobeProps, "className" | "mode" | "tokens" | "selectedLabel"> & {
+    /** The floating label element (map look), positioned every frame. */
+    labelRef: RefObject<HTMLDivElement | null>;
     palette: Palette;
     theme: ThemeName;
     reduced: boolean;
@@ -342,6 +403,10 @@ const CYCLE = 4.2; // seconds per arc pulse + ripple
 
 function GlobeScene({
   mode,
+  look = "default",
+  tones = null,
+  focusZoom,
+  labelRef,
   lit = [],
   weights,
   landTone = mode === "interactive" ? "coverage" : "all",
@@ -350,6 +415,9 @@ function GlobeScene({
   trackPoints = [],
   projectionRef,
   arcs = [],
+  arcPool,
+  arcHub = null,
+  arcSlots = 8,
   focusCountry,
   selectedCountry,
   onSelectCountry,
@@ -369,6 +437,7 @@ function GlobeScene({
   const group = useRef<THREE.Group>(null);
   const { camera, gl, size, invalidate } = useThree();
   const light = theme === "light";
+  const map = look === "map";
   const countryIndex = useMemo(() => new Map(MASK_DATA.countries.map((c, i) => [c, i])), []);
 
   const rot = useRef({ x: initialView[0] * DEG, y: -initialView[1] * DEG, vx: 0, vy: 0, px: 0, py: 0, tpx: 0, tpy: 0 });
@@ -376,6 +445,7 @@ function GlobeScene({
   const zoom = useRef({ z: baseZ, tz: baseZ });
   const drag = useRef<{ x: number; y: number; t: number } | null>(null);
   const focusTween = useRef<gsap.core.Tween | null>(null);
+  const zoomTween = useRef<gsap.core.Tween | null>(null);
   const autoSpin = useRef(mode !== "interactive" || !focusCountry);
   const focusNow = useRef(focusCountry);
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -409,6 +479,7 @@ function GlobeScene({
     invalidate();
   }, [lit, weights, landTone, geometry, countryIndex, invalidate]);
 
+
   const materials = useMemo(() => {
     const dots = new THREE.ShaderMaterial({
       vertexShader: dotVertex,
@@ -423,7 +494,15 @@ function GlobeScene({
         uSelected: { value: -1 },
         uDim: { value: new THREE.Color() },
         uLitColor: { value: new THREE.Color() },
-        uMarkColor: { value: new THREE.Color() },
+        uToneColor: { value: new THREE.Color() },
+        uToneMix: { value: 0 },
+        uHoverColor: { value: new THREE.Color() },
+        uSelColor: { value: new THREE.Color() },
+        uEdgeColor: { value: new THREE.Color() },
+        uLitScale: { value: 1 },
+        uMarkGrow: { value: 0.5 },
+        uOutline: { value: 0 },
+        uGlowMarked: { value: 0 },
         uGlow: { value: 0.35 },
         uOpacity: { value: 1 },
         uDimAlpha: { value: 0.35 },
@@ -440,7 +519,7 @@ function GlobeScene({
       fragmentShader: haloFragment,
       transparent: true,
       depthWrite: false,
-      uniforms: { uColor: { value: new THREE.Color() }, uStrength: { value: 0.5 }, uExtent: { value: 1.45 } },
+      uniforms: { uColor: { value: new THREE.Color() }, uStrength: { value: 0.5 }, uInner: { value: 1.1 }, uOuter: { value: 1.6 }, uPow: { value: 3 } },
     });
     const pulses = new THREE.ShaderMaterial({
       vertexShader: pulseVertex,
@@ -460,6 +539,22 @@ function GlobeScene({
     return { dots, ocean, halo, pulses, arcLine };
   }, []);
   useEffect(() => () => Object.values(materials).forEach((m) => m.dispose()), [materials]);
+
+  // ---- price colouring (map look): a tone per country, 0 = cheapest
+  useEffect(() => {
+    const byIndex = new Map(
+      Object.entries(tones ?? {}).flatMap(([iso, t]) => {
+        const i = countryIndex.get(iso.toUpperCase());
+        return i === undefined ? [] : [[i, Math.max(0, Math.min(1, t))] as const];
+      }),
+    );
+    const attr = geometry.getAttribute("aTone") as THREE.BufferAttribute;
+    const country = geometry.getAttribute("aCountry") as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) attr.setX(i, byIndex.get(country.getX(i)) ?? 0);
+    attr.needsUpdate = true;
+    materials.dots.uniforms.uToneMix!.value = tones ? 1 : 0;
+    invalidate();
+  }, [tones, geometry, countryIndex, materials, invalidate]);
 
   // ---- palette → uniforms
   useEffect(() => {
@@ -504,14 +599,56 @@ function GlobeScene({
       halo.uniforms.uStrength!.value = mode === "compact" ? 0.32 : 0.42;
       pulses.blending = THREE.AdditiveBlending;
     }
-    dots.uniforms.uMarkColor!.value = c(palette.primary);
+    dots.uniforms.uHoverColor!.value = c(palette.primary);
+    dots.uniforms.uSelColor!.value = c(palette.primary);
+    dots.uniforms.uToneColor!.value = c(palette.warning);
+    dots.uniforms.uLitScale!.value = 1;
+    dots.uniforms.uMarkGrow!.value = 0.5;
+    dots.uniforms.uOutline!.value = 0;
+    dots.uniforms.uGlowMarked!.value = 0;
     dots.uniforms.uSize!.value = mode === "compact" ? 2.2 : mode === "hero" ? 2.7 : 2.4;
     // light: lean slightly toward cyan so the halo reads Azure, never lavender
     halo.uniforms.uColor!.value = light ? c(palette.primary).lerp(c(palette.accent), 0.12) : c(palette.primary);
-    halo.uniforms.uExtent!.value = light ? 1.22 : mode === "hero" ? 1.5 : 1.3;
+    // the halo starts at 1.6 / extent (globe radii on the plane) and fades out by the plane's edge
+    const extent = light ? 1.22 : mode === "hero" ? 1.5 : 1.3;
+    halo.uniforms.uInner!.value = 1.6 / extent;
+    halo.uniforms.uOuter!.value = 1.6;
+    halo.uniforms.uPow!.value = 3;
+
+    if (map) {
+      // A map to read, not a hero: crisp dots with normal blending, covered
+      // land clearly brighter and 30% larger than uncovered land (dim slate,
+      // ~25%), only the hovered / selected country glows, a lighter deep-navy
+      // ocean with a subtle fresnel edge, and a tight halo at about a third.
+      dots.blending = THREE.NormalBlending;
+      dots.uniforms.uLitScale!.value = 1.3;
+      dots.uniforms.uMarkGrow!.value = 0.3;
+      dots.uniforms.uOutline!.value = 1;
+      dots.uniforms.uGlowMarked!.value = 1;
+      dots.uniforms.uGlow!.value = light ? 0.35 : 0.6;
+      dots.uniforms.uOpacity!.value = 1;
+      dots.uniforms.uDim!.value = c(palette["text-3"]);
+      dots.uniforms.uDimAlpha!.value = light ? 0.3 : 0.25;
+      dots.uniforms.uSharp!.value = light ? 1 : 0.7;
+      // dark: a brighter Emerald; light: a darker one, so it holds on frosted glass
+      dots.uniforms.uLitColor!.value = light ? c(palette.accent).lerp(c("#000000"), 0.12) : c(palette.accent).lerp(c("#ffffff"), 0.12);
+      dots.uniforms.uSelColor!.value = light ? c(palette.accent) : c(palette.accent).lerp(c("#ffffff"), 0.4);
+      dots.uniforms.uEdgeColor!.value = light ? c(palette.accent).lerp(c("#000000"), 0.5) : c("#ffffff").lerp(c(palette.accent), 0.15);
+      dots.uniforms.uHoverColor!.value = light ? c(palette.primary) : c(palette.primary).lerp(c("#ffffff"), 0.2);
+      if (!light) {
+        ocean.uniforms.uTop!.value = c("#0B1830").lerp(c("#ffffff"), 0.04).lerp(c(palette.primary), 0.04);
+        ocean.uniforms.uBottom!.value = c("#0B1830").lerp(c("#000000"), 0.3);
+        ocean.uniforms.uEdgeStrength!.value = 0.4;
+        ocean.uniforms.uEdgePower!.value = 4;
+      }
+      halo.uniforms.uStrength!.value = light ? 0.05 : mode === "compact" ? 0.11 : 0.14;
+      // inner edge is set every frame from the camera distance (the silhouette grows when zoomed in)
+      halo.uniforms.uOuter!.value = 1.24;
+      halo.uniforms.uPow!.value = 2.2;
+    }
     Object.values(materials).forEach((m) => (m.needsUpdate = true));
     invalidate();
-  }, [palette, light, mode, oceanDots, materials, invalidate]);
+  }, [palette, light, mode, oceanDots, map, materials, invalidate]);
 
   useEffect(() => {
     const scale = Math.min(2.2, Math.max(0.6, Math.min(size.width, size.height) / 900));
@@ -544,28 +681,39 @@ function GlobeScene({
     let ty = -target[1] * DEG;
     ty = r.y + ((((ty - r.y) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; // short way round
     focusTween.current?.kill();
+    zoomTween.current?.kill();
     r.vx = 0;
     r.vy = 0;
+    // map look: about 800 ms with weighted easing (no overshoot); the hero style keeps its slower turn
+    const duration = reduced ? 0 : map ? 0.8 : 1.3;
+    const ease = map ? "power2.inOut" : "power3.inOut";
     focusTween.current = gsap.to(r, {
       x: tx,
       y: ty,
-      duration: reduced ? 0 : 1.3,
-      ease: "power3.inOut",
+      duration,
+      ease,
       onUpdate: () => {
         onActivity();
         invalidate();
       },
     });
+    if (focusZoom) {
+      // zoom in together with the turn (never out, if the user is already closer)
+      const z = Math.min(zoom.current.tz, focusZoom);
+      zoomTween.current = gsap.to(zoom.current, { z, tz: z, duration, ease });
+    }
     onActivity();
     return () => {
       focusTween.current?.kill();
+      zoomTween.current?.kill();
     };
-  }, [focusCountry, reduced, invalidate, onActivity, live]);
+  }, [focusCountry, reduced, invalidate, onActivity, live, map, focusZoom]);
 
   // ---- zoom buttons (wheel and pinch are handled with the pointer)
   const zoomId = zoomRequest?.id;
   useEffect(() => {
     if (!zoomRequest) return;
+    zoomTween.current?.kill();
     const z = zoom.current;
     if (zoomRequest.action === "in") z.tz = Math.max(2.4, z.tz / 1.25);
     else if (zoomRequest.action === "out") z.tz = Math.min(5.2, z.tz * 1.25);
@@ -586,9 +734,82 @@ function GlobeScene({
   }, [zoomId]);
 
   // ---- arcs: surface-hugging great circles, gradient, pulse + ripple
+  type ArcPath = { key: string; pairKey?: string; pts: THREE.Vector3[]; geo: THREE.BufferGeometry; end: THREE.Vector3; ripple: THREE.Quaternion; phase: number };
+  const buildArc = useCallback(
+    (key: string, ca: [number, number], cb: [number, number], phase: number): ArcPath => {
+      const azure = new THREE.Color(palette.primary);
+      const emerald = new THREE.Color(palette.accent);
+      const va = toVec(ca[0], ca[1]);
+      const vb = toVec(cb[0], cb[1]);
+      // low lift: arcs hug the surface and never float past the silhouette
+      const lift = 0.006 + va.angleTo(vb) * 0.03;
+      const q = new THREE.Quaternion().setFromUnitVectors(va, vb);
+      const pts: THREE.Vector3[] = [];
+      const colors: THREE.Color[] = [];
+      for (let k = 0; k <= 96; k++) {
+        const t = k / 96;
+        pts.push(va.clone().applyQuaternion(new THREE.Quaternion().slerp(q, t)).multiplyScalar(1.003 + Math.sin(Math.PI * t) * lift));
+        colors.push(azure.clone().lerp(emerald, t));
+      }
+      const ripple = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), vb);
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      geo.setAttribute("aColor", new THREE.Float32BufferAttribute(colors.flatMap((c) => [c.r, c.g, c.b]), 3));
+      return { key, pts, geo, end: vb.clone().multiplyScalar(1.004), ripple, phase };
+    },
+    [palette],
+  );
+
+  // signal mode: the countries that can be joined (known on the globe), most important first
+  const poolKey = (arcPool ?? []).filter((c) => MASK_DATA.centroids[c.toUpperCase()]).map((c) => c.toUpperCase()).join(",");
+  const hub = arcHub && MASK_DATA.centroids[arcHub.toUpperCase()] ? arcHub.toUpperCase() : null;
+  const signal = useMemo(() => {
+    const pool = poolKey ? poolKey.split(",") : [];
+    if (pool.length < 2) return null;
+    // the top countries come up more often: weight 1/√rank
+    const weight = pool.map((_, i) => 1 / Math.sqrt(i + 1));
+    const cache = new Map<string, ArcPath>();
+    let seed = 1;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const pickCountry = (not: Set<string>) => {
+      const opts = pool.map((c, i) => [c, weight[i]!] as const).filter(([c]) => !not.has(c));
+      let r = rand() * opts.reduce((a, [, w]) => a + w, 0);
+      for (const [c, w] of opts) if ((r -= w) <= 0) return c;
+      return opts[opts.length - 1]?.[0] ?? pool[0]!;
+    };
+    /** A new pair for a slot, unlike the ones running now. */
+    const pick = (busy: Set<string>): [string, string] => {
+      for (let tries = 0; tries < 12; tries++) {
+        const a = hub ?? pickCountry(new Set());
+        const b = pickCountry(new Set([a]));
+        const [from, to] = hub || rand() < 0.5 ? [a, b] : [b, a];
+        if (!busy.has(`${from}-${to}`) || tries === 11) return [from, to];
+      }
+      return [pool[0]!, pool[1]!];
+    };
+    const arcFor = ([a, b]: [string, string]) => {
+      const key = `${a}-${b}`;
+      let arc = cache.get(key);
+      if (!arc) {
+        arc = buildArc(key, MASK_DATA.centroids[a]!, MASK_DATA.centroids[b]!, 0);
+        cache.set(key, arc);
+      }
+      return arc;
+    };
+    return { pick, arcFor, cache };
+  }, [poolKey, hub, buildArc]);
+  useEffect(() => () => signal?.cache.forEach((a) => a.geo.dispose()), [signal]);
+
   const arcPaths = useMemo(() => {
-    const azure = new THREE.Color(palette.primary);
-    const emerald = new THREE.Color(palette.accent);
+    if (signal) {
+      // slots: each keeps its phase; its pair changes each time its pulse lands (in the frame loop)
+      const n = Math.max(1, arcSlots);
+      const busy = new Set<string>();
+      return Array.from({ length: n }, (_, i) => {
+        const arc = signal.arcFor(signal.pick(busy));
+        busy.add(arc.key);
+        return { ...arc, key: `slot-${i}`, pairKey: arc.key, phase: i / n };
+      });
+    }
     const pairs: { key: string; a: [number, number]; b: [number, number] }[] = [
       ...arcs.flatMap(([x, y]) => {
         const ca = MASK_DATA.centroids[x.toUpperCase()];
@@ -597,27 +818,19 @@ function GlobeScene({
       }),
       ...routes.map((rt) => ({ key: `${rt.from.join(",")}-${rt.to.join(",")}`, a: rt.from, b: rt.to })),
     ];
-    return pairs
-      .map(({ key, a: ca, b: cb }, i) => {
-        const va = toVec(ca[0], ca[1]);
-        const vb = toVec(cb[0], cb[1]);
-        // low lift: arcs hug the surface and never float past the silhouette
-        const lift = 0.006 + va.angleTo(vb) * 0.03;
-        const q = new THREE.Quaternion().setFromUnitVectors(va, vb);
-        const pts: THREE.Vector3[] = [];
-        const colors: THREE.Color[] = [];
-        for (let s = 0; s <= 96; s++) {
-          const t = s / 96;
-          pts.push(va.clone().applyQuaternion(new THREE.Quaternion().slerp(q, t)).multiplyScalar(1.003 + Math.sin(Math.PI * t) * lift));
-          colors.push(azure.clone().lerp(emerald, t));
-        }
-        const ripple = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), vb);
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
-        geo.setAttribute("aColor", new THREE.Float32BufferAttribute(colors.flatMap((c) => [c.r, c.g, c.b]), 3));
-        return { key, pts, geo, end: vb.clone().multiplyScalar(1.004), ripple, phase: i / Math.max(1, pairs.length) };
-      })
-  }, [arcs, routes, palette]);
-  useEffect(() => () => arcPaths.forEach((a) => a.geo.dispose()), [arcPaths]);
+    return pairs.map(({ key, a, b }, i) => buildArc(key, a, b, i / Math.max(1, pairs.length)));
+  }, [signal, arcSlots, arcs, routes, buildArc]);
+  // signal geometries live in the cache (disposed with it); fixed arcs own theirs
+  useEffect(() => () => {
+    if (!signal) arcPaths.forEach((a) => a.geo.dispose());
+  }, [arcPaths, signal]);
+  /** Where each slot's pulse was last frame: a drop means it landed and the slot takes a new pair. */
+  const lastU = useRef<number[]>([]);
+  // the pairs running now, on the canvas (tests and debugging read it; changes only when a slot swaps)
+  useEffect(() => {
+    if (signal) gl.domElement.dataset.signals = arcPaths.map((a) => a.pairKey).join(" ");
+    else delete gl.domElement.dataset.signals;
+  }, [arcPaths, signal, gl]);
   const arcLines = useMemo(() => arcPaths.map((a) => new THREE.Line(a.geo, materials.arcLine)), [arcPaths, materials]);
 
   const pulseGeometry = useMemo(() => {
@@ -788,6 +1001,7 @@ function GlobeScene({
       autoSpin.current = false;
       if (resumeTimer.current) clearTimeout(resumeTimer.current);
       focusTween.current?.kill();
+      zoomTween.current?.kill();
       el.style.cursor = "grabbing";
       onActivity();
     };
@@ -839,6 +1053,7 @@ function GlobeScene({
     const onWheel = (e: WheelEvent) => {
       if (!interactive) return;
       e.preventDefault();
+      zoomTween.current?.kill();
       zoom.current.tz = Math.max(2.4, Math.min(5.2, zoom.current.tz * Math.exp(e.deltaY * 0.0012)));
       onActivity();
       invalidate();
@@ -854,6 +1069,7 @@ function GlobeScene({
       if (touches.size === 2) {
         const [a, b] = [...touches.values()];
         const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+        zoomTween.current?.kill();
         if (pinch) zoom.current.tz = Math.max(2.4, Math.min(5.2, zoom.current.tz * (pinch / d)));
         pinch = d;
         drag.current = null;
@@ -932,6 +1148,26 @@ function GlobeScene({
     g.rotation.set(r.x + r.py * tiltK, r.y + r.px * tiltK * 1.4, 0);
     // keep the whole globe and its halo inside narrow, tall canvases
     camera.position.z = zoom.current.z * Math.max(1, size.height / Math.max(1, size.width));
+    if (map) {
+      // tight halo: starts right at the silhouette (as seen on the halo plane) and fades within ~0.2 radii
+      const d = camera.position.z;
+      const edge = 1 / Math.sqrt(1 - 1 / (d * d));
+      materials.halo.uniforms.uInner!.value = edge * 0.995;
+      materials.halo.uniforms.uOuter!.value = edge + 0.2;
+    }
+
+    // the floating label above the selected country
+    const label = labelRef.current;
+    if (label) {
+      const at = selectedCountry ? MASK_DATA.centroids[selectedCountry.toUpperCase()] : undefined;
+      if (at) {
+        const world = g.localToWorld(toVec(at[0], at[1], 1.004));
+        const facing = world.clone().normalize().dot(camera.position.clone().sub(world).normalize());
+        const ndc = world.project(camera);
+        label.style.transform = `translate(${((ndc.x + 1) / 2) * size.width}px, ${((1 - ndc.y) / 2) * size.height}px) translate(-50%, calc(-100% - 12px))`;
+        label.style.opacity = facing > 0.25 ? "1" : "0";
+      } else label.style.opacity = "0";
+    }
 
     // pulses travel along each arc, then a ripple opens where they land
     const pos = pulseGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -940,6 +1176,20 @@ function GlobeScene({
     const psize = pulseGeometry.getAttribute("aSize") as THREE.BufferAttribute;
     arcPaths.forEach((arc, i) => {
       const u = (clock.current / CYCLE + arc.phase) % 1;
+      if (signal && u < (lastU.current[i] ?? 0)) {
+        // landed: this slot sends the next signal somewhere else
+        const next = signal.arcFor(signal.pick(new Set(arcPaths.map((a) => a.pairKey ?? ""))));
+        arc.pts = next.pts;
+        arc.end = next.end;
+        arc.ripple = next.ripple;
+        arc.pairKey = next.key;
+        arcLines[i]!.geometry = next.geo;
+        const ring = rippleRefs.current[i];
+        ring?.position.copy(next.end);
+        ring?.quaternion.copy(next.ripple);
+        gl.domElement.dataset.signals = arcPaths.map((a) => a.pairKey).join(" ");
+      }
+      lastU.current[i] = u;
       const travel = 0.55;
       const head = u < travel ? 1 - Math.pow(1 - u / travel, 2.2) : 1.0;
       for (let k = 0; k < TRAIL; k++) {
@@ -1069,9 +1319,10 @@ function GlobeScene({
 
 // ------------------------------------------------------------------ canvas --
 
-export default function Globe({ className, mode = "hero", tokens, ...props }: GlobeProps) {
+export default function Globe({ className, mode = "hero", tokens, selectedLabel, ...props }: GlobeProps) {
   const live = !!props.live;
   const host = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
   const theme = useClosestTheme(host);
   const reduced = useReducedMotion();
   const visible = useCanvasVisibility(host);
@@ -1121,8 +1372,19 @@ export default function Globe({ className, mode = "hero", tokens, ...props }: Gl
         aria-label="Globe of covered countries"
         role="img"
       >
-        <GlobeScene mode={mode} palette={palette} theme={theme} reduced={reduced} onActivity={onActivity} {...props} />
+        <GlobeScene mode={mode} palette={palette} theme={theme} reduced={reduced} onActivity={onActivity} labelRef={labelRef} {...props} />
       </Canvas>
+      {selectedLabel ? (
+        // positioned every frame by the scene, above the selected country; hidden while it faces away
+        <div
+          ref={labelRef}
+          data-globe-label=""
+          className="glass-pop pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded-full px-2.5 py-1 text-small font-medium text-fg shadow-sm transition-opacity duration-200"
+          style={{ opacity: 0, willChange: "transform" }}
+        >
+          {selectedLabel}
+        </div>
+      ) : null}
     </div>
   );
 }

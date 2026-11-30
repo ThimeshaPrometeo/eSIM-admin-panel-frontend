@@ -69,7 +69,7 @@ export function HoldsTable({ rows, loading, toolbar, empty }: { rows: WalletHold
       toolbar={toolbar}
       pageSize={10}
       caption="Holds"
-      empty={{ title: empty ?? "No holds", description: "Holds appear when a plan is sold or added.", illustration: "sim" }}
+      empty={{ title: empty ?? "No holds", description: "Holds appear when a package is assigned.", illustration: "sim" }}
     />
   );
 }

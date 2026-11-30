@@ -88,7 +88,7 @@ export function TopupRequestsClient() {
   const w = approving ? walletOf(approving) : undefined;
   return (
     <FitPage>
-      <PageHeader title="Top-up requests" description="Resellers request a top-up after a bank transfer. Approving adds the money to their wallet, pays any outstanding amount first and starts plans waiting for funds." />
+      <PageHeader title="Top-up requests" description="Resellers request a top-up after a bank transfer. Approving adds the money to their wallet, pays any outstanding amount first and starts packages waiting for funds." />
       <Tabs value={status} onValueChange={(v) => setStatus(v as typeof status)}>
         <TabsList>
           <TabsTrigger value="pending">Pending</TabsTrigger>
@@ -107,7 +107,7 @@ export function TopupRequestsClient() {
             <span className="flex flex-col gap-1">
               <span>Only approve once the transfer {approving?.paymentReference ? `(${approving.paymentReference}) ` : ""}is in the bank account.</span>
               {toNumber(w.outstanding) > 0 ? <span>{formatMoney(w.outstanding)} outstanding is paid first.</span> : null}
-              {w.waitingPlans ? <span>{w.waitingPlans} plan{w.waitingPlans > 1 ? "s" : ""} waiting for {formatMoney(w.waitingAmount)} are funded oldest first, as far as the money goes.</span> : null}
+              {w.waitingPlans ? <span>{w.waitingPlans} package{w.waitingPlans > 1 ? "s" : ""} waiting for {formatMoney(w.waitingAmount)} are funded oldest first, as far as the money goes.</span> : null}
               <span>A receipt is issued.</span>
             </span>
           ) : (

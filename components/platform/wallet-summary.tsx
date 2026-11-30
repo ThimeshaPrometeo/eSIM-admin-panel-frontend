@@ -12,9 +12,9 @@ import { GlassCard } from "./glass-card";
 export function WalletSummary({ wallet, className }: { wallet: Wallet; className?: string }) {
   const outstanding = toNumber(wallet.outstanding);
   const items: { label: string; value: string; hint: string; strong?: boolean; tone?: string }[] = [
-    { label: "Available", value: wallet.available, hint: "What new plans can use now: balance minus what's held.", strong: true, tone: wallet.lowBalance ? "text-warning" : undefined },
+    { label: "Available", value: wallet.available, hint: "What new packages can use now: balance minus what's held.", strong: true, tone: wallet.lowBalance ? "text-warning" : undefined },
     { label: "Balance", value: wallet.balance, hint: "Money in the wallet: top-ups minus usage charged so far." },
-    { label: "Held for running plans", value: wallet.reserved, hint: "Reserved for running plans: each plan's maximum cost minus what it has used." },
+    { label: "Held for running packages", value: wallet.reserved, hint: "Reserved for running packages: each package's maximum cost minus what it has used." },
     { label: "Outstanding", value: wallet.outstanding, hint: "Usage the wallet couldn't cover. The next top-up pays it first.", tone: outstanding > 0 ? "text-danger" : undefined },
   ];
   return (
@@ -34,7 +34,7 @@ export function WalletSummary({ wallet, className }: { wallet: Wallet; className
       ))}
       {wallet.waitingPlans ? (
         <p className="col-span-2 text-small text-fg-2 lg:col-span-4">
-          {wallet.waitingPlans} plan{wallet.waitingPlans > 1 ? "s are" : " is"} waiting for {formatMoney(wallet.waitingAmount)} of funds. They&apos;re funded oldest first; a plan that doesn&apos;t fit is skipped for the next one that does.
+          {wallet.waitingPlans} package{wallet.waitingPlans > 1 ? "s are" : " is"} waiting for {formatMoney(wallet.waitingAmount)} of funds. They&apos;re funded oldest first; a package that doesn&apos;t fit is skipped for the next one that does.
         </p>
       ) : null}
     </GlassCard>

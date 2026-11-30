@@ -168,7 +168,7 @@ export function OverviewFilterBar({
               <FilterRow label="Network">
                 <FilterSelect label="Network" value={value.networkId} onChange={(networkId) => set({ networkId })} all="All networks" options={(options?.networks ?? []).map((n) => ({ value: n.id, label: n.label }))} className="sm:w-full" />
               </FilterRow>
-              <FilterRow label="Plan">
+              <FilterRow label="Package template">
                 <FilterSelect label="Plan" value={value.planId} onChange={(planId) => set({ planId })} all="All plans" options={(options?.plans ?? []).map((x) => ({ value: x.id, label: x.name }))} className="sm:w-full" />
               </FilterRow>
               <Popover.Arrow className="fill-[var(--glass-strong)]" />

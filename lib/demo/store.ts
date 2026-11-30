@@ -5,6 +5,7 @@
  * and keeps the signed-in role.
  */
 import { SCHEMA_VERSION, type DState } from "./model";
+import { applyBuiltZones, applyCostOverrides } from "./catalogue";
 import { createSeed } from "./seed";
 
 const KEY = `esim-demo:v${SCHEMA_VERSION}`;
@@ -35,6 +36,8 @@ function save() {
 export function db(): DState {
   if (!state) {
     state = load() ?? createSeed();
+    applyCostOverrides(state.costOverrides);
+    applyBuiltZones(state.builtZones);
     // drop older versions of the store
     try {
       for (let i = 0; i < window.localStorage.length; i++) {
@@ -64,6 +67,8 @@ export function subscribe(listener: () => void): () => void {
 export function resetDemoData() {
   const keep = db().session;
   state = createSeed();
+  applyCostOverrides(state.costOverrides);
+  applyBuiltZones(state.builtZones);
   state.session = { ...keep, pendingMfaUserId: null };
   save();
   listeners.forEach((l) => l());
@@ -78,6 +83,8 @@ export function nextId(prefix: string) {
 /** Tests can replace the store and turn latency off. */
 export function __setState(next: DState | null) {
   state = next;
+  applyCostOverrides(next?.costOverrides);
+  applyBuiltZones(next?.builtZones);
 }
 let latencyOn = true;
 export function __setLatency(on: boolean) {

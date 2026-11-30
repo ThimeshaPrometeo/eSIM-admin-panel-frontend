@@ -22,6 +22,8 @@ describe("money", () => {
     expect(formatSignedMoney("50")).toBe("+€50.00");
     expect(formatSignedMoney(-3.2)).toBe("−€3.20");
     expect(formatPerMb(0.002584)).toBe("€0.002584");
+    expect(formatPerMb(0.00025843)).toBe("€0.0002584");
+    expect(formatPerMb(0.030667)).toBe("€0.03067");
     expect(formatPerMb(null)).toBe("Unavailable");
     expect(formatPerGb(0.002)).toBe("€2.05");
     expect(money(0.1 + 0.2)).toBe("0.30");

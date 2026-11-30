@@ -16,7 +16,7 @@ describe("demo seed", () => {
 
   it("has the planned amounts", () => {
     expect(s.esims.length).toBeGreaterThanOrEqual(115);
-    expect(s.esims.filter((e) => e.resellerId === null).length).toBe(25);
+    expect(s.esims.filter((e) => e.resellerId === null).length).toBe(16);
     expect(s.resellers.length).toBe(6);
     expect(s.plans.length).toBe(10);
     expect(s.customers.length).toBe(60);
@@ -42,7 +42,9 @@ describe("demo seed", () => {
     expect(w("w-r4").balance).toBeCloseTo(0, 1);
     // the overrun beyond the hold, computed from the rated charges
     const r5 = s.packages.find((p) => s.holds.find((h) => h.id === p.holdId)?.status === "exhausted")!;
-    expect(w("w-r5").outstanding).toBeCloseTo(r5.chargedFinal + r5.chargedEstimated - 150, 2);
+    const r5Hold = s.holds.find((h) => h.id === r5.holdId)!.amount;
+    expect(r5Hold).toBe(320); // Orange 50GB's hold override
+    expect(w("w-r5").outstanding).toBeCloseTo(r5.chargedFinal + r5.chargedEstimated - r5Hold, 2);
     expect(w("w-r5").outstanding).toBeGreaterThan(10);
     expect(s.topups.some((t) => t.resellerId === "r4" && t.status === "pending")).toBe(true);
   });
@@ -64,21 +66,22 @@ describe("demo seed", () => {
 
   it("prices with the backend formula and the most specific discount", () => {
     expect(pricePerMb(0.002, 25, 10)).toBeCloseTo(0.002 * 1.25 * 0.9, 10);
-    expect(discountFor(s, "r1", "p-it3")).toBe(10); // plan-specific wins
-    expect(discountFor(s, "r1", "p-eu5")).toBe(5); // reseller-wide
+    expect(discountFor(s, "r1", "t-italy-5m")).toBe(10); // plan-specific wins
+    expect(discountFor(s, "r1", "t-enigma")).toBe(5); // reseller-wide
     expect(discountFor(s, "r2", null)).toBe(0);
     const tim = [...NETWORK_BY_ID.values()].find((n) => n.operator === "TIM Italy")!;
-    expect(buyerPricePerMb(s, { kind: "reseller", resellerId: "r1" }, tim, "p-it3")).toBeCloseTo(tim.costPerMb! * 1.25 * 0.9, 10);
+    expect(buyerPricePerMb(s, { kind: "reseller", resellerId: "r1" }, tim, "t-italy-5m")).toBeCloseTo(tim.costPerMb! * 1.25 * 0.9, 10);
     expect(buyerPricePerMb(s, { kind: "house" }, tim, null)).toBe(tim.costPerMb);
     const unpriced = [...NETWORK_BY_ID.values()].find((n) => !isPriced(n))!;
     expect(buyerPricePerMb(s, { kind: "reseller", resellerId: "r1" }, unpriced, null)).toBeNull();
   });
 
   it("holds: plan data × the buyer's highest zone price, or the override", () => {
-    const it3 = s.plans.find((p) => p.id === "p-it3")!;
+    const it3 = s.plans.find((p) => p.id === "t-italy-5m")!;
     const max = Math.max(...zoneNetworks(it3.zoneId).map((n) => n.costPerMb!));
-    expect(holdFor(s, it3, { kind: "reseller", resellerId: "r2" })).toBeCloseTo(3072 * max * 1.15, 1);
-    const world = s.plans.find((p) => p.id === "p-world10")!;
-    expect(holdFor(s, world, { kind: "reseller", resellerId: "r2" })).toBe(150);
+    // Italy 5 months: 10 GB × the Italy zone's dearest price × Blue Horizon's 15% markup
+    expect(holdFor(s, it3, { kind: "reseller", resellerId: "r2" })).toBeCloseTo(10240 * max * 1.15, 1);
+    const orange = s.plans.find((p) => p.id === "t-orange-50")!;
+    expect(holdFor(s, orange, { kind: "reseller", resellerId: "r2" })).toBe(320);
   });
 });

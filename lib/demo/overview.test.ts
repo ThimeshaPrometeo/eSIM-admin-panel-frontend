@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { forEachBookedLine } from "./booked";
 import { demoFinance } from "@/lib/api/finance.demo";
 import { demoOverview, runwayLevel } from "@/lib/api/overview.demo";
 import { addDays } from "@/lib/platform/dates";
@@ -111,6 +112,25 @@ describe("dashboard overview (admin)", () => {
   });
 });
 
+describe("globe signals", () => {
+  it("run among this month's top countries by data, whatever the period or filters", async () => {
+    const o = await tenant(days(7, { iso2: "FR" }));
+    expect(o.signalCountries.length).toBe(12);
+    expect(new Set(o.signalCountries).size).toBe(12);
+    expect(o.signalCountries.slice(0, 2)).toEqual(["IT", "ES"]);
+    expect((await tenant(days(90))).signalCountries).toEqual(o.signalCountries);
+  });
+
+  it("a reseller's signals stay in their own usage", async () => {
+    as("u-r1");
+    const o = (await demoOverview.getOverview(days(30))) as ResellerOverview;
+    const used = new Set<string>();
+    forEachBookedLine(db(), (l) => used.add(l.iso2), { resellerId: "r1" });
+    expect(o.signalCountries.length).toBeGreaterThanOrEqual(6);
+    for (const c of o.signalCountries) expect(used.has(c)).toBe(true);
+  });
+});
+
 describe("dashboard overview (reseller)", () => {
   it("spend equals the wallet's usage charges; never Yesim cost, markup or profit", async () => {
     as("u-r1");
@@ -155,7 +175,7 @@ describe("demo data shape (docs/demo-data.md)", () => {
     return { from: addDays(today, -29), to: addDays(today, -2), granularity: "day" as const, compare: false };
   };
 
-  it("about 900–1,000 GB and €1,000–1,400 Yesim cost a week on final days; 57 free eSIMs; a Yesim balance near €5,000", async () => {
+  it("about 950–1,150 GB and €1,000–1,400 Yesim cost a week on final days; 57 free eSIMs; a Yesim balance near €5,000", async () => {
     // final lines only (late-report days are still estimated, at the zone's highest price)
     const { forEachBookedLine } = await import("./booked");
     const w = finalWeeks();
@@ -168,7 +188,7 @@ describe("demo data shape (docs/demo-data.md)", () => {
     }, { from: w.from, to: w.to });
     const weeks = 4;
     expect(mb / 1024 / weeks).toBeGreaterThan(850);
-    expect(mb / 1024 / weeks).toBeLessThan(1100);
+    expect(mb / 1024 / weeks).toBeLessThan(1200);
     expect(cost / weeks).toBeGreaterThan(950);
     expect(cost / weeks).toBeLessThan(1450);
     const o = await tenant(w);
@@ -187,13 +207,13 @@ describe("demo data shape (docs/demo-data.md)", () => {
     for (const n of o.networks) expect(NETWORK_BY_ID.get(n.id)?.costPerMb).not.toBeNull();
   });
 
-  it("the top 5 countries by data are Italy, Spain, UAE, Thailand and Morocco, carrying 60–70% of data", async () => {
+  it("the top 5 countries by data are Italy, Spain, UAE, Thailand and Morocco, carrying 60–72% of data", async () => {
     const o = await tenant(finalWeeks());
     const byData = [...o.countries].sort((a, b) => b.bytes - a.bytes);
     expect(new Set(byData.slice(0, 5).map((c) => c.iso2))).toEqual(new Set(["IT", "ES", "AE", "TH", "MA"]));
     const share = byData.slice(0, 5).reduce((a, c) => a + c.bytes, 0) / o.kpis.bytes.value;
     expect(share).toBeGreaterThan(0.58);
-    expect(share).toBeLessThan(0.7);
+    expect(share).toBeLessThan(0.72);
   });
 
   it("by revenue the top 5 are Italy, UAE, Morocco, Spain and Thailand (expensive networks rank Morocco and the UAE higher)", async () => {
@@ -217,6 +237,7 @@ describe("demo data shape (docs/demo-data.md)", () => {
 
   it("estimated days are priced at the zone's highest network price; final days at the network's own", async () => {
     const { forEachPackageDay, zoneMaxCost, costAt } = await import("./rating");
+    const { zoneSponsor } = await import("./catalogue");
     const s = db();
     let checkedEstimated = 0;
     let checkedFinal = 0;
@@ -227,7 +248,7 @@ describe("demo data shape (docs/demo-data.md)", () => {
           expect(l.costPerMb).toBe(zoneMaxCost(s, zone, date));
           checkedEstimated++;
         } else if (checkedFinal < 200) {
-          expect(l.costPerMb).toBe(costAt(s, l.networkId, date));
+          expect(l.costPerMb).toBe(costAt(s, l.networkId, date, zoneSponsor(zone)));
           checkedFinal++;
         }
       }

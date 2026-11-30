@@ -76,7 +76,7 @@ describe("audit log", () => {
     const { rows, options } = await demoAccounts.listAudit();
     expect(rows.length).toBeGreaterThan(150);
     expect(rows.every((r) => r.actorId === null || /^(203\.0\.113|198\.51\.100)\./.test(r.ip ?? ""))).toBe(true);
-    expect(rows.some((r) => r.action === "reseller.markup_changed" && r.changes?.[0]?.before === "35%")).toBe(true);
+    expect(rows.some((r) => r.action === "reseller.markup_changed" && r.changes?.[0]?.before === "20%")).toBe(true);
     expect(options.actions).toContain("auth.signed_in");
     // nobody acts before their account existed or after now
     const users = new Map(db().users.map((u) => [u.id, u]));

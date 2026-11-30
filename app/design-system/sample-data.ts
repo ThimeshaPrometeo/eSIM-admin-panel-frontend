@@ -35,12 +35,12 @@ export const esimStatus = [
 ];
 
 export const plansSold = [
-  { label: "Italy 1 GB", value: 18 },
-  { label: "Italy 3 GB", value: 41 },
-  { label: "Italy 5 GB", value: 22 },
-  { label: "Europe 5 GB", value: 33 },
-  { label: "Europe 10 GB", value: 27 },
-  { label: "Asia 5 GB", value: 15 },
+  { label: "1GB Italy", value: 18 },
+  { label: "3GB Italy", value: 41 },
+  { label: "5GB Italy", value: 22 },
+  { label: "ENIGMA_PLAN", value: 33 },
+  { label: "Enigma No Hotspot", value: 27 },
+  { label: "Enigma Asia 5GB", value: 15 },
   { label: "World 10 GB", value: 9 },
 ];
 
@@ -68,10 +68,10 @@ export const revenue = ["Jun", "Jul", "Aug", "Sep", "Oct", "Nov"].map((label, i)
 });
 
 export const sampleEsims = [
-  { iccid: "8937204016152290417", status: "ACTIVE", install: "enabled", plan: "Italy 3 GB", used: 2.1, limit: 3, customer: "Amaya Jayasinghe", reseller: "Lanka Roam Travels" },
-  { iccid: "8937204016152291028", status: "ACTIVE", install: "installed", plan: "Europe 10 GB", used: 8.6, limit: 10, customer: "Tharindu Wijeratne", reseller: "Blue Horizon Tours" },
-  { iccid: "8937204016152291835", status: "SUSPENDED", install: "disabled", plan: "Asia 5 GB", used: 5, limit: 5, customer: "Nethmi Rajapaksa", reseller: "Nomad Connect" },
-  { iccid: "8937204016152292204", status: "ACTIVE", install: "unknown", raw: "Pending-Download-Retry", plan: "Italy 1 GB", used: 0, limit: 1, customer: "—", reseller: "Direct" },
+  { iccid: "8937204016152290417", status: "ACTIVE", install: "enabled", plan: "3GB Italy", used: 2.1, limit: 3, customer: "Amaya Jayasinghe", reseller: "Lanka Roam Travels" },
+  { iccid: "8937204016152291028", status: "ACTIVE", install: "installed", plan: "Enigma No Hotspot", used: 8.6, limit: 10, customer: "Tharindu Wijeratne", reseller: "Blue Horizon Tours" },
+  { iccid: "8937204016152291835", status: "SUSPENDED", install: "disabled", plan: "Enigma Asia 5GB", used: 5, limit: 5, customer: "Nethmi Rajapaksa", reseller: "Nomad Connect" },
+  { iccid: "8937204016152292204", status: "ACTIVE", install: "unknown", raw: "Pending-Download-Retry", plan: "1GB Italy", used: 0, limit: 1, customer: "—", reseller: "Direct" },
 ] as const;
 
 /** Arcs from Colombo to popular destinations. */

@@ -5,6 +5,9 @@
  * Money is a decimal string in EUR (as the backend returns it). Data amounts
  * are bytes. Dates are ISO strings in UTC.
  */
+import type { SponsorId } from "./sponsors";
+import type { Recurring, TemplateReach, TemplateStatus, Throttling } from "./template-form";
+import type { PriceStats, ZoneNetworkRow } from "./zone-builder";
 import type { Grants, Level } from "./permission-matrix";
 import type { EsimStatus, HoldStatus, InstallStatus, OrderStatus, PlanState, SuspendedBy, TopupStatus } from "./status";
 
@@ -105,14 +108,21 @@ export type Customer = {
 export type Zone = {
   id: string;
   name: string;
-  /** "supplier" = a real supplier zone; "demo" = invented for the demo (demo data only). */
-  source: "supplier" | "demo";
+  /** The supplier's zone id ("LZ ID"). */
+  supplierZoneId: string;
+  /** The eSIM sponsor the zone belongs to (templates on it take this sponsor). */
+  sponsor: SponsorId;
+  networkProfile: string;
+  /** "supplier" = a real supplier zone; "demo" = invented for the demo (demo data only); "built" = built here. */
+  source: "supplier" | "demo" | "built";
   demoZone: boolean;
   networkCount: number;
   countryCount: number;
+  /**
+   * Networks in the zone with no supplier price. Plans may still use the zone
+   * (Q-UNPRICED-ZONES): usage there goes to the admin review list, never charged at €0.
+   */
   unpricedNetworks: number;
-  /** Plans can only use zones whose networks all have a price. */
-  usable: boolean;
 };
 
 /** A network with the viewer's prices. `costPerMb` (supplier cost) is admin/staff only. */
@@ -129,19 +139,47 @@ export type PricedNetwork = {
   /** Viewer's price per MB; null = unavailable (no supplier price). */
   pricePerMb: number | null;
   costPerMb?: number | null;
+  /** Whose prices these are (network prices belong to a sponsor). */
+  sponsor?: SponsorId;
 };
 
 export type PriceRange = { min: number; typical: number; max: number };
 
+/**
+ * A package template: the supplier's "Prepaid package template" (called
+ * "plan" in the API, like the backend). Admin/staff only.
+ */
 export type Plan = {
   id: string;
+  /** Template name. */
   name: string;
+  /** eSIM sponsor. */
+  sponsor: SponsorId;
   zoneId: string;
+  /** Location zone. */
   zoneName: string;
   demoZone: boolean;
+  /** Countries (ISO2), operators, TADIGs and MCC-MNCs the zone holds. */
+  countries: string[];
+  operators: string[];
+  tadigs: string[];
+  mccMncs: string[];
   dataBytes: number;
+  /** Valid (days). */
   validityDays: number;
-  status: "draft" | "active" | "inactive";
+  hotspot: boolean;
+  throttling: Throttling | null;
+  recurring: Recurring | null;
+  /** Supplier "Cost (€)": informational only. */
+  costEur: Money | null;
+  /** Supplier "Priority": when an eSIM has several packages, which is used first. */
+  priority: number;
+  /** Supplier destination list (read only), null = none. */
+  destinationList: string | null;
+  /** Our lifecycle: Draft, Available (resellers can assign it), Retired. */
+  status: TemplateStatus;
+  /** Resellers allowed to assign it; null = all. */
+  allowedResellerIds: string[] | null;
   /** Admin-set hold, or null for the calculated default. */
   holdOverride: Money | null;
   /** Hold the default reseller would pay (at the default markup). */
@@ -152,7 +190,19 @@ export type Plan = {
   costPerMb: PriceRange | null;
   spreadRatio: number | null;
   soldCount: number;
+  /** Packages running or about to (active, awaiting funds, renewing). */
+  activePackages: number;
+  /** Packages ever assigned from it (a template with packages can't go back to Draft). */
+  packagesEver: number;
+  /** Who a change reaches (shown before saving). */
+  reach: TemplateReach;
+  /** "Renewals: paused" for every package of the template, with the reason; null = running. */
+  renewalsPaused: { reason: string; at: string; by: string } | null;
+  /** The template's id at the supplier (OCS). Null for resellers. */
+  ocsId: string | null;
   createdAt: string;
+  /** Search: why the row matched when not by name, e.g. "Vodafone Italy (ITAOM, 222-10)". */
+  match?: string | null;
 };
 
 /** A plan as one viewer can sell it (`GET /plans/catalogue`), in their own prices. */
@@ -162,8 +212,11 @@ export type CatalogueItem = {
   name: string;
   basePlanName: string;
   zoneName: string;
+  sponsor: SponsorId;
   dataBytes: number;
   validityDays: number;
+  hotspot: boolean;
+  recurring: Recurring | null;
   countries: string[];
   perGb: PriceRange;
   /** Plan total at the cheapest, typical and dearest network. */
@@ -174,6 +227,12 @@ export type CatalogueItem = {
 
 export type PlanPricingPreview = {
   zoneId: string;
+  sponsor: SponsorId;
+  countryCount: number;
+  /** Price per MB for direct sales (retail markup). */
+  retail: PriceRange | null;
+  /** Each reseller's price per MB (their markup and reseller-wide discount) and hold. */
+  resellers: { resellerId: string; name: string; status: "active" | "suspended"; perMb: PriceRange | null; hold: Money | null }[];
   networks: (PricedNetwork & { costPerMb: number | null })[];
   unpriced: number;
   costPerMb: PriceRange | null;
@@ -217,6 +276,16 @@ export type EsimPlan = {
   orderId: string;
   planId: string;
   name: string;
+  /** A recurring series: "Month 2 of 6", the next renewal, and whether the viewer may stop or resume it. */
+  renewal: {
+    id: string;
+    index: number;
+    total: number | null;
+    period: Recurring["period"];
+    status: "running" | "stopped" | "finished";
+    nextOn: string | null;
+    canControl: boolean;
+  } | null;
   state: PlanState;
   activation: "now" | "first_use" | "date";
   activationDate: string | null;
@@ -232,6 +301,7 @@ export type EsimPlan = {
 export type Esim = {
   id: string;
   iccid: string;
+  sponsor: SponsorId;
   status: EsimStatus;
   suspendedBy: SuspendedBy | null;
   installStatus: InstallStatus;
@@ -271,7 +341,8 @@ export type UsageByNetwork = { iso2: string; country: string; operator: string; 
 
 export type Order = {
   id: string;
-  type: "new_esim" | "add_plan";
+  /** "add_plan" = Assign package; "renewal" = next package of a recurring series. */
+  type: "new_esim" | "add_plan" | "renewal";
   esimId: string | null;
   iccid: string | null;
   planName: string;
@@ -494,6 +565,8 @@ export type TenantOverview = {
   options: OverviewOptions;
   /** The most recent sales and eSIM activity in scope, newest first. */
   live: LiveEvent[];
+  /** The globe's signals run among these: top countries by data this month in scope, most used first. */
+  signalCountries: string[];
   /** When this answer was computed (ISO), for "updated … ago". */
   generatedAt: string;
 };
@@ -519,6 +592,8 @@ export type ResellerOverview = {
   options: OverviewOptions;
   /** The most recent sales and eSIM activity in scope, newest first. */
   live: LiveEvent[];
+  /** The globe's signals run among these: top countries by data this month in scope, most used first. */
+  signalCountries: string[];
   /** When this answer was computed (ISO), for "updated … ago". */
   generatedAt: string;
 };
@@ -532,7 +607,10 @@ export type CoverageCountry = {
   pricedCount: number;
   lte: boolean;
   nr: boolean;
+  /** Active plans whose zone reaches this country. */
   planCount: number;
+  /** false: priced but in no active plan's zone (admin/staff with scope "all" only). */
+  inPlan: boolean;
   /** The viewer's cheapest price per MB in this country (null = nothing priced). */
   fromPerMb: number | null;
 };
@@ -540,32 +618,172 @@ export type CoverageCountry = {
 export type CoverageCountryDetail = {
   iso2: string;
   name: string;
+  /** false: in no active plan's zone (admin/staff only). */
+  inPlan: boolean;
+  /** The networks the plans' zones hold here, `pricePerMb` null = "No price". */
   networks: PricedNetwork[];
-  plans: { id: string; name: string; dataBytes: number; validityDays: number; zoneName: string }[];
-  zones: { id: string; name: string; demoZone: boolean; usable: boolean }[];
-  priceBasis: "own" | "cost";
+  /** Active plans that work here. */
+  plans: { id: string; name: string; dataBytes: number; validityDays: number; zoneName: string; sponsor: SponsorId; recurring: Recurring | null }[];
+  /** Admin/staff: the zones containing this country, their size and how many plans use them. Empty for resellers and assistants. */
+  zones: { id: string; name: string; demoZone: boolean; countryCount: number; planCount: number }[];
+  /** "own": the viewer's prices; "cost": supplier cost (admin/staff); "reseller": the chosen reseller's prices (admin/staff). */
+  priceBasis: "own" | "cost" | "reseller";
 };
 
 export type PriceListRow = PricedNetwork & {
+  /** The network (`id` is unique per row: network and sponsor). */
+  networkId: string;
+  sponsor: SponsorId;
   zones: string[];
-  /** Admin/staff with a reseller picked: that reseller's price per MB. */
-  resellerPricePerMb?: number | null;
-  /** Admin/staff: retail price per MB for direct sales. */
-  retailPricePerMb?: number | null;
+  /**
+   * Admin/staff: the chain for the selected "Price for" (retail or one reseller);
+   * `pricePerMb` is that price. Absent for resellers and assistants.
+   */
+  markupPercent?: number;
+  discountPercent?: number;
+  profitPerGb?: number | null;
+  marginPercent?: number | null;
+  /**
+   * Changed in the latest price update: the price before, per MB, with today's markup
+   * and discount (and the supplier cost before, for admin/staff). Null = unchanged.
+   */
+  change: { oldPricePerMb: number; oldCostPerMb?: number } | null;
 };
+
+/** Who the prices are for: direct sales at the retail markup, or one reseller. */
+export type PriceFor = { kind: "retail" } | { kind: "reseller"; resellerId: string; name: string };
 
 export type PriceList = {
   rows: PriceListRow[];
+  /** The sponsor filter applied (null = all sponsors), and the sponsors whose prices are demo (derived). */
+  sponsor: SponsorId | null;
+  demoSponsors: SponsorId[];
   syncedAt: string;
   version: number;
-  /** own = the viewer's own prices (reseller side); cost = supplier cost (admin/staff). */
-  basis: "own" | "cost";
-  resellerName: string | null;
+  /** own = the viewer's own prices (reseller side); chain = admin/staff, with supplier cost, markup and discount. */
+  basis: "own" | "chain";
+  /** Admin/staff: whose prices the rows carry. Null for resellers and assistants (their own). */
+  priceFor: PriceFor | null;
+  /** Over the priced networks with a country, for the selected "Price for". Cost, markup and margin are null for resellers. */
+  summary: { countriesPriced: number; networksPriced: number; avgCostPerGb: number | null; avgMarkupPercent: number | null; avgMarginPercent: number | null };
+  /** The latest supplier price update that changed prices (the markers on the rows). */
+  latestUpdate: { version: number; effectiveFrom: string; rises: number; falls: number } | null;
+  /** How the supplier price list reaches us (Settings): the API sync, or a CSV from the supplier portal. */
+  updateMethod: "sync" | "csv_import";
+  /** The file the import uses when none is chosen (demo: the reference price list), else null. */
+  importDefaultFile: string | null;
 };
+
+/** A network in a supplier price list file. */
+export type ImportedNetwork = { iso2: string; country: string; operator: string; mccMnc: string; costPerMb: number | null };
+
+/** What applying a supplier price list file would change (checked before applying). */
+export type PriceListImportPreview = {
+  /** Pass to applyPriceListImport. */
+  token: string;
+  fileName: string;
+  /** Networks in the file (duplicates merged). */
+  networks: number;
+  added: ImportedNetwork[];
+  removed: ImportedNetwork[];
+  up: (ImportedNetwork & { networkId: string; oldCostPerMb: number; deltaPercent: number })[];
+  down: (ImportedNetwork & { networkId: string; oldCostPerMb: number; deltaPercent: number })[];
+  /** Price added to a network that had none, or taken away (network unavailable). */
+  nowPriced: ImportedNetwork[];
+  nowUnpriced: ImportedNetwork[];
+  unchanged: number;
+};
+
+export type PriceListImportResult = { version: number | null; applied: number; skipped: number };
 
 export type ZoneNetworkPrice = PricedNetwork & { costPerMb: number | null; examples: { resellerName: string; pricePerMb: number | null }[] };
 
-export type PlanDetail = Plan & { networks: ZoneNetworkPrice[]; countries: string[]; resellerPlans: number };
+/** One package from a template (template detail, Packages tab). */
+export type TemplatePackage = {
+  id: string;
+  esimId: string;
+  iccid: string;
+  resellerName: string | null;
+  state: "active" | "awaiting_funds" | "renewing" | "ended";
+  /** "Month 2 of 6" for a recurring series. */
+  renewalLabel: string | null;
+  startedAt: string | null;
+  expiresAt: string | null;
+  usedBytes: number;
+  limitBytes: number;
+  createdAt: string;
+};
+
+export type PlanDetail = Plan & {
+  /** "tenant": admin/staff (supplier cost, IDs, settings). "reseller": the viewer's own prices only. */
+  viewer: "tenant" | "reseller";
+  networks: ZoneNetworkPrice[];
+  /** Recurring: series counts (live), and the hold each renewal takes (at the default markup, or the viewer's). */
+  series: { active: number; ended: number; waitingForFunds: number; runningSeries: number; resellers: number } | null;
+  holdPerPackage: Money;
+  /**
+   * Admin/staff: one eSIM over the full commitment (until stopped: 12 packages),
+   * all data used at the typical network, default markup. An estimate.
+   */
+  estimate: { packages: number; revenue: Money; cost: Money; profit: Money } | null;
+  resellerPlans: number;
+  unpriced: number;
+  /** Price per MB for direct sales, and for each reseller (with whether they may assign it). */
+  retail: PriceRange | null;
+  resellerPrices: { resellerId: string; name: string; status: "active" | "suspended"; allowed: boolean; perMb: PriceRange | null; hold: Money }[];
+  packages: {
+    counts: Record<TemplatePackage["state"], number>;
+    /** The newest packages per state (up to 100 each). */
+    rows: TemplatePackage[];
+    /** Admin/staff: revenue and profit from this template's packages (all time in the demo window). */
+    revenue: Money | null;
+    profit: Money | null;
+  };
+};
+
+/** A location zone in the zones list (admin/staff). */
+export type ZoneRow = Zone & {
+  /** €/GB over the zone's priced networks (supplier cost, the zone's sponsor). */
+  perGb: PriceStats | null;
+  templates: { id: string; name: string; status: TemplateStatus }[];
+  /** In use = at least one template is on it. */
+  inUse: boolean;
+  createdAt: string | null;
+  /** Built here as a new version of this zone. */
+  builtFrom: { id: string; name: string } | null;
+};
+
+/** One network on a zone page: supplier cost and the price for the chosen buyer. */
+export type ZonePageNetwork = ZoneNetworkRow & { pricePerMb: number | null };
+
+export type ZoneDetail = ZoneRow & {
+  networks: ZonePageNetwork[];
+  /** The network that sets the default hold (the most expensive priced one). */
+  holdSetter: { id: string; operator: string; country: string; costPerMb: number } | null;
+  spreadWarning: boolean;
+  spreadThreshold: number;
+  defaultMarkupPercent: number;
+  priceFor: PriceFor;
+};
+
+/** What the zone builder lists: every network with the sponsor's supplier price. */
+export type ZoneBuilderData = { sponsor: SponsorId; networks: ZoneNetworkRow[]; defaultMarkupPercent: number; takenNames: string[] };
+
+export type ZoneBuildInput = { name: string; sponsor: SponsorId; networkIds: string[]; fromZoneId: string | null };
+
+/** "Move templates to this zone": each template's price range and hold, before and after. */
+export type ZoneMovePreview = {
+  toZone: { id: string; name: string };
+  templates: { id: string; name: string; status: TemplateStatus; fromZone: string; before: { perGb: PriceRange | null; hold: Money }; after: { perGb: PriceRange | null; hold: Money }; activePackages: number }[];
+};
+
+/** "Sync from OCS": what came back. */
+export type TemplateSyncResult = { at: string; created: number; updated: number; unchanged: number };
+
+/** Saving a template: done through the supplier API, or (setting) the values to enter in the OCS portal. */
+export type TemplateSaveResult =
+  | { kind: "saved"; plan: Plan }
+  | { kind: "ocs_portal"; templateName: string; values: { label: string; value: string }[] };
 
 export type AuditEntry = { id: string; actor: string; action: string; summary: string; createdAt: string };
 
@@ -574,24 +792,6 @@ export type DocumentRow = { id: string; number: string; kind: "statement" | "rec
 export type PermissionContext = { envelope: Grants; resellerName: string | null };
 
 // ------------------------------------------------------------- finance (spec 8.32)
-
-/** One reseller's price on a network: the chain Yesim → markup → discount → price. */
-export type ResellerPriceCell = {
-  resellerId: string;
-  resellerName: string;
-  markupPercent: number;
-  discountPercent: number;
-  pricePerMb: number | null;
-  profitPerGb: number | null;
-  marginPercent: number | null;
-};
-
-export type PriceBreakdown = {
-  version: number;
-  syncedAt: string;
-  resellers: { id: string; name: string; markupPercent: number; discountPercent: number }[];
-  rows: (PricedNetwork & { costPerMb: number | null; cells: ResellerPriceCell[] })[];
-};
 
 export type SimulationLine = {
   networkId: string;
@@ -746,6 +946,10 @@ export type TenantSettings = {
   stockRunwayCriticalDays: number;
   watermark: Record<"statement" | "receipt" | "invoice" | "usage_report" | "price_list", boolean>;
   taxWording: string;
+  /** How the supplier price list reaches us: the API sync, or a CSV exported from the supplier portal. */
+  priceListUpdateMethod: "sync" | "csv_import";
+  /** How package templates are created and edited: the supplier API, or by hand in the OCS portal (then "Sync from OCS"). */
+  templateWriteMethod: "api" | "ocs_portal";
   mfaRequired: boolean;
 };
 
@@ -823,10 +1027,12 @@ export type UsageReport = {
 
 export type Inventory = {
   free: number;
+  /** Free eSIMs per sponsor. */
+  bySponsor: { sponsor: SponsorId; free: number; assigned: number }[];
   assigned: number;
   threshold: number;
   series: { date: string; free: number; assigned: number }[];
-  deliveries: { date: string; count: number; reference: string }[];
+  deliveries: { date: string; count: number; reference: string; sponsor: SponsorId }[];
   /** New eSIMs in the last 30 days. */
   sold30d: number;
 };

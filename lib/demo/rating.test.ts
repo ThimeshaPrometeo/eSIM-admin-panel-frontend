@@ -44,10 +44,10 @@ describe("rating: one formula everywhere", () => {
     const ch = v14.changes[0]!;
     expect(costAt(s, ch.networkId, addDays(v14.effectiveFrom, -1))).toBe(ch.oldCost);
     expect(costAt(s, ch.networkId, v14.effectiveFrom)).toBe(ch.newCost);
-    expect(markupAt(s, "r3", addDays(today, -21))).toBe(35);
-    expect(markupAt(s, "r3", addDays(today, -20))).toBe(40);
-    expect(discountAt(s, "r1", "p-it3", addDays(today, -61))).toBe(5); // plan discount started 60 days ago
-    expect(discountAt(s, "r1", "p-it3", addDays(today, -60))).toBe(10);
+    expect(markupAt(s, "r3", addDays(today, -21))).toBe(20);
+    expect(markupAt(s, "r3", addDays(today, -20))).toBe(22);
+    expect(discountAt(s, "r1", "t-italy-5m", addDays(today, -61))).toBe(5); // plan discount started 60 days ago
+    expect(discountAt(s, "r1", "t-italy-5m", addDays(today, -60))).toBe(10);
   });
 
   it("has price rises and falls inside the last 90 days, and two markup changes", () => {
@@ -62,12 +62,12 @@ describe("rating: one formula everywhere", () => {
   });
 
   it("splits the day of a change at the moment it was saved", () => {
-    const change = s.markupHistory.find((m) => m.resellerId === "r3" && m.previousPercent === 35)!;
+    const change = s.markupHistory.find((m) => m.resellerId === "r3" && m.previousPercent === 20)!;
     const day = dateInZone(new Date(change.effectiveAt));
     const lines: { markup: number; mb: number }[] = [];
     forEachPackageDay(s, (_p, _d, ls) => ls.forEach((l) => lines.push({ markup: l.markupPercent, mb: l.mb })), { packages: (_p, owner) => owner === "r3", from: day, to: day });
-    const before = lines.filter((l) => l.markup === 35).reduce((a, l) => a + l.mb, 0);
-    const after = lines.filter((l) => l.markup === 40).reduce((a, l) => a + l.mb, 0);
+    const before = lines.filter((l) => l.markup === 20).reduce((a, l) => a + l.mb, 0);
+    const after = lines.filter((l) => l.markup === 22).reduce((a, l) => a + l.mb, 0);
     // saved at 16:40: 1000 of the day's 1440 minutes at the old markup
     expect(before / (before + after)).toBeCloseTo(1000 / 1440, 6);
   });

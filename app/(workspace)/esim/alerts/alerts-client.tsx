@@ -208,7 +208,7 @@ function Rules({ manage, onEdit }: { manage: boolean; onEdit: (r: AlertRule) => 
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex items-center gap-2 text-body font-medium">
                   {r.action === "notify" ? <Bell className="size-4 text-primary" strokeWidth={1.5} /> : <ShieldOff className="size-4 text-danger" strokeWidth={1.5} />}
-                  At {r.thresholdPercent}% of a plan&apos;s data: {r.action === "notify" ? "notify" : "suspend the eSIM"}
+                  At {r.thresholdPercent}% of a package&apos;s data: {r.action === "notify" ? "notify" : "suspend the eSIM"}
                 </span>
                 <span className="text-small text-fg-2">
                   {r.action === "notify" ? "Raises an alert and notifies the reseller and our team." : "Suspends the eSIM (“Suspended by rule”), raises an alert and notifies. Only our team can reactivate it."}{" "}
@@ -239,7 +239,7 @@ function Rules({ manage, onEdit }: { manage: boolean; onEdit: (r: AlertRule) => 
         <GlassCard className="flex flex-col gap-2 self-start">
           <h2 className="text-section font-semibold">How usage rules work</h2>
           <p className="text-body text-fg-2">
-            Rules apply to every eSIM. Usage is read every 15 minutes; a rule fires when a running plan crosses its threshold.
+            Rules apply to every eSIM. Usage is read every 15 minutes; a rule fires when a running package crosses its threshold.
           </p>
           <p className="text-body text-fg-2">Other alerts (low stock, wallets, late reports, orders being verified) are raised by the platform; their thresholds are in Settings.</p>
         </GlassCard>
@@ -271,7 +271,7 @@ function RuleForm({ rule, onDone }: { rule: AlertRule | null; onDone: () => void
     <>
       <DialogHeader>
         <DialogTitle>{rule ? "Edit rule" : "Add usage rule"}</DialogTitle>
-        <DialogDescription>When an eSIM&apos;s plan reaches this share of its data.</DialogDescription>
+        <DialogDescription>When an eSIM&apos;s package reaches this share of its data.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`${id}-t`} label="Threshold (%)" error={threshold && !valid ? "Between 1 and 100." : undefined}>

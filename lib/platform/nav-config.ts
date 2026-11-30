@@ -57,7 +57,8 @@ export const TENANT_NAV: NavSection[] = [
     short: "Products",
     icon: Package,
     tabs: [
-      tab("plans", "Plans", "/esim/plans", ["plans"]),
+      tab("plans", "Package templates", "/esim/plans", ["plans"]),
+      tab("zones", "Location zones", "/esim/zones", ["plans"]),
       tab("coverage", "Coverage", "/esim/coverage", ["coverage"]),
       tab("price-list", "Price list", "/esim/price-list", ["price_lists"]),
       tab("discounts", "Discounts", "/esim/discounts", ["discounts"]),
@@ -119,7 +120,7 @@ export const RESELLER_NAV: NavSection[] = [
     icon: ShoppingBag,
     tabs: [
       tab("sell", "Sell eSIM", "/esim/sell", ["sell_esim"]),
-      tab("my-plans", "My plans", "/esim/my-plans", ["reseller_plans"]),
+      tab("my-plans", "My package templates", "/esim/my-plans", ["reseller_plans"]),
       tab("coverage", "Coverage", "/esim/coverage", ["coverage"]),
       tab("price-list", "Price list", "/esim/price-list", ["price_lists"]),
     ],

@@ -58,7 +58,7 @@ input-otp.
 | Component | Where | Notes |
 |---|---|---|
 | `EsimCard` | `components/platform/esim-card.tsx` | SIM shape (cut corner), fine-line chip contour, dark glass, Azure → Emerald edge light, QR (`qrcode.react`, local), ICCID in Geist Mono, plan name, `UsageRing`. **CSS 3D tilt** toward the cursor with lerped inertia and a moving specular highlight. No WebGL. Static under reduced motion |
-| `Globe` | `three/globe.tsx` (lazy via `three/lazy.tsx`) | Land dots in latitude rows from `lib/geo/globe-mask.json` (soft Emerald, additive glow in dark; darker Emerald on frosted glass in light), dark glass ocean with a thin fresnel edge, wide soft Azure halo, surface-hugging Azure → Emerald arcs with travelling pulses and landing ripples, all fading at the limb. Modes: `hero` (slow rotation, weighted tilt toward the mouse), `interactive` (drag, zoom, hover highlight, click to select, `focusCountry` rotates to it), `compact` (dashboard header, quieter, live arcs) |
+| `Globe` | `three/globe.tsx` (lazy via `three/lazy.tsx`) | Land dots in latitude rows from `lib/geo/globe-mask.json` (soft Emerald, additive glow in dark; darker Emerald on frosted glass in light), dark glass ocean with a thin fresnel edge, wide soft Azure halo, surface-hugging Azure → Emerald arcs with travelling pulses and landing ripples, all fading at the limb. Modes: `hero` (slow rotation, weighted tilt toward the mouse), `interactive` (drag, zoom, hover highlight, click to select, `focusCountry` rotates to it), `compact` (dashboard header, quieter, live arcs). `look="map"` (coverage page and dashboard globe; the sign-in hero keeps the default): halo at about a third, tight to the sphere; lighter deep-navy glass ocean (~#0B1830) with a subtle fresnel edge; covered countries as brighter Emerald dots 30% larger, uncovered land as slate dots at ~25%; only hovered (Azure) and selected (bright Emerald, glow, outline from border dots) countries glow; `tones` colours covered countries Emerald → Amber (price); `selectedLabel` floats above the selected country; `focusCountry` turns in ~800 ms (power2.inOut, no overshoot) and zooms to `focusZoom` |
 | `ShaderBackground` | `three/shader-background.tsx` (lazy) | Full-bleed fragment shader: slow domain-warped noise in Azure/Emerald on Midnight Ink, gently follows the lerped pointer. Rendered at 0.35–0.5 scale, DPR ≤ 1.5. Sign-in and dashboard header only |
 | `GlobeFallback` | `three/lazy.tsx` | `public/globe-fallback-dark.svg` / `-light.svg` (pre-rendered by `scripts/build-globe.ts`) |
 | `SignInView` | `components/platform/sign-in-view.tsx` | Approved sign-in layout: brand, headline, stats chips, glass card; globe as a horizon; CSS backdrop with grain and vignette |
@@ -98,8 +98,8 @@ rounded bar ends; draw-in once. Colours from tokens. Structure adapted from `tel
 | `CountryBar` | bar | dashboard, usage |
 | `RevenueProfitChart` | bar + glowing line | Profit and costs |
 | `TrendChart` | bars on one axis: one measure (data used, spend) or two stacked parts that add up to a whole (Yesim cost + profit = revenue, legend under the chart); optional measure `switcher` in the header (Revenue \| Data); dashed daily-average line and an "avg … · best …" subtitle (final days only); estimated days faded with a "What's estimated?" explanation (`ESTIMATE_EXPLAINED`); when an estimated bar is over 1.3× the tallest final day the scale is capped there and the clipped bar shows "↑€4.5k" on top (of neighbouring clipped bars only the tallest, so labels never overlap); charts with the same `syncId` hover together; bars animate only on first draw; click a bar → that day | dashboard |
-| `LiveGlobeCard` | `LiveGlobe` (interactive + `live`: keeps drawing and spinning while on screen, the spin resumes ~3.5 s after a drag unless a country is in focus) with zoom buttons (+, −, reset view; `zoomRequest`) besides scroll and pinch, countries glowing by the chosen measure (`weights`), arcs from home to the latest activity and "Updated … ago". Clicking a country with usage focuses the whole dashboard on it (country filter): the globe turns to it and a spotlight strip replaces the feed with its figures, "Usage" and "Show all countries"; "Top countries" becomes "Networks in …" (selecting a network narrows further). The dashboard polls every minute quietly (`useResource` `pollMs`, unchanged parts keep their identity) and keeps the previous figures, dimmed, while a filter change loads (`keepPrevious`) | dashboard |
-| `DonutCard` | donut (top 5 + Other, total in the centre) over a two-column legend with shares; optional measure switch in the header (`action`); colours follow the entity via `colorMap` on the `--series-1…6` tokens (validated with the dataviz script, both themes), fixed by the period's main measure so switching measure doesn't repaint; hover highlights | dashboard (Plan mix) |
+| `LiveGlobeCard` | `LiveGlobe` (interactive + `live`: keeps drawing and spinning while on screen, the spin resumes ~3.5 s after a drag unless a country is in focus) with zoom buttons (+, −, reset view; `zoomRequest`) besides scroll and pinch, countries glowing by the chosen measure (`weights`), signals between this month's top 12 countries by data (`arcPool` = overview `signalCountries`: 4 at once, staggered, each slot picks a new pair, weighted to the top countries, when its pulse lands; with a country in focus, `arcHub` makes them run to and from it) and "Updated … ago". Clicking a country with usage focuses the whole dashboard on it (country filter): the globe turns to it and a spotlight strip replaces the feed with its figures, "Usage" and "Show all countries"; "Top countries" becomes "Networks in …" (selecting a network narrows further). The dashboard polls every minute quietly (`useResource` `pollMs`, unchanged parts keep their identity) and keeps the previous figures, dimmed, while a filter change loads (`keepPrevious`) | dashboard |
+| `DonutCard` | donut (top 5 + Other, total in the centre) over a two-column legend with shares; optional measure switch in the header (`action`); colours follow the entity via `colorMap` on the `--series-1…6` tokens (validated with the dataviz script, both themes), fixed by the period's main measure so switching measure doesn't repaint; hover highlights | dashboard (template mix) |
 | `SupplyTile` | one KPI tile with two lines: Yesim balance runway and Free eSIMs days of stock, each amber/red below the Settings thresholds | dashboard |
 | `NetworksRankCard` | ranked networks (top 8, two columns, country-code chip) with a Data \| Cost \| Profit switch; each row and "+N more networks" open Usage filtered by network | dashboard |
 
@@ -111,6 +111,13 @@ Layout: 7 KPIs (resellers 6), then [Live globe | Data used | Money], then [Netwo
 
 ## 7. Domain components (built with their pages)
 
+`PriceListTable` (`price-list-table.tsx`): the price list grouped by country, one row per country (networks, price
+range, ranges of cost, markup, discount, profit and margin, up/down markers) that opens into its networks; per-GB prices with
+the per-MB price on hover; up/down arrows on prices changed in the latest version (old → new on hover); a Simulate action per
+row; only the rows in view are rendered (fixed row heights, the list scrolls inside its card); grouping and ranges in
+`lib/platform/price-list.ts`, files in `lib/price-list-export.ts`. `PricingSimulator` takes `initial` (reseller or "direct",
+country, network) and `stacked` (one column, for the side panel).
+
 `QrCard`, `InstallDetails`, `PinPukReveal`, `EsimPlansTable`, `ActivityTimeline`, `PriceRange`, `HoldPreview`,
 `PlanCard`, `CountryFilterList`, `CoveragePanel`, `WalletSummary` (adapt `telephony/wallet-balance.tsx`),
 `FundingQueue`, `HowBillingWorks`, `SellStepper`, `SellResult`.
@@ -119,9 +126,25 @@ Layout: 7 KPIs (resellers 6), then [Live globe | Data used | Money], then [Netwo
 
 | File | Dialogs | Source |
 |---|---|---|
-| `esim-dialogs.tsx` | Suspend, Reactivate, Extend expiry, Add data, Block/Unblock plan, Set end of life (type ICCID), Delete plan, Remove all plans, Assign customer | new, structure of `account-dialogs.tsx` |
+| `esim-dialogs.tsx` | Suspend, Reactivate, Extend expiry, Add data, Block/Unblock package, Set end of life (type ICCID), Delete package, Remove all packages, Assign customer | new, structure of `account-dialogs.tsx` |
 | `reseller-dialogs.tsx` | Create reseller, Edit, Suspend/reactivate, Change markup, Top up wallet | adapt `telephony/reseller-dialogs.tsx`, `top-up-dialog.tsx` |
 | `assistant-dialogs.tsx` | Create, Edit, Disable, Emergency disable (admin, reason) | new |
-| `plan-dialogs.tsx` | Create/edit plan, Activate/deactivate | new |
+| `price-list-dialogs.tsx` | `SimulateSheet` (the pricing simulator in a right-hand panel, pre-filled with a country or network and the "Price for"), `SendPriceListDialog` (one reseller's prices as Excel or a watermarked PDF), `ImportPriceListDialog` (supplier CSV → preview of networks added/removed and prices up/down → apply) | new |
 | `wallet-dialogs.tsx` | Request top-up, Cancel request, Approve, Reject, Manual adjustment | adapt `top-up-dialog.tsx` |
 | `discount-dialogs.tsx`, `customer-dialogs.tsx` | Create/edit | new |
+
+## Package templates and location zones (2026-11-26)
+
+No action menus on these pages: every change is made in place, with its impact shown before saving.
+
+| Component | Where | Notes |
+|---|---|---|
+| `TemplateWizard` | `components/platform/template-wizard.tsx` | Create only (the supplier's OCS form): step-by-step (General → Traffic → Throttling → Recurring → Review) or "Show all fields", same validation (`lib/platform/template-form.ts`). General has Priority; Review sets the status (Draft or Available). `initial` pre-fills it for "Create similar". Ends with the values to copy when Settings say templates are made in the OCS portal |
+| Package templates list | `app/(workspace)/esim/plans/plans-client.tsx` | Grouped by location zone (collapsible), supplier columns, Status, optional Columns (Operators, TADIGs, MCC-MNC), search with "matches: …" notes, Sync from OCS |
+| Template detail | `app/(workspace)/esim/plans/[id]/plan-detail-client.tsx` (also the reseller route `/esim/my-plans/templates/[id]`) | Header Status control with confirmation (`statusChange`), Create similar, Sync from OCS; Overview cards (General, Traffic, Throttling, Recurring, Pricing summary) edited in place, each showing `changeImpact` before Save; tabs Coverage, Pricing (`PricingSimulator`), Packages, Settings. Card components in `components/platform/template-*.tsx` |
+| Recurring card | template detail | Summary, timeline of the N packages, `totalCommitment`, live counts, Simulate (`simulateSeries`), "Renewals: running / paused" with reason |
+| Location zones list | `app/(workspace)/esim/zones/zones-client.tsx` | Admin/staff; In use / Unused, hide unused, Build a zone |
+| Zone page | `app/(workspace)/esim/zones/[id]/zone-detail-client.tsx` | Summary cards (price range, "Reserve per package" (`components/platform/zone-reserve-card.tsx`: top 3 dearest networks, median vs most expensive, example 1/5/10/30 GB, "High on this zone" with "Set a reserve on templates" and "Build a zone without expensive networks"), templates), small map, networks grouped by country with "Price for", Columns, exports CSV / Excel / PDF |
+| Zone builder | `app/(workspace)/esim/zones/new/zone-builder-client.tsx` | Build a zone / a new version (`?from=`); filters and live summary from `lib/platform/zone-builder.ts` |
+| `ZoneMoveDialog` | `components/platform/zone-move-dialog.tsx` | "Move templates to this zone": each template's price range and hold before → after, confirm |
+| `RenewalLine` | eSIM detail | "Month 2 of 7 · next renewal … · 5 renewals left" (or "renews until stopped") with a small series timeline; the package menu has Stop future renewals / Resume renewals (admin or owning reseller; refused while the template's renewals are paused) |

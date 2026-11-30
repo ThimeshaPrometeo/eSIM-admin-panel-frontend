@@ -5,9 +5,12 @@
  */
 import type { Grants } from "@/lib/platform/permission-matrix";
 import type { EsimStatus, HoldStatus, InstallStatus, OrderStatus, SuspendedBy, TopupStatus } from "@/lib/platform/status";
+import type { SponsorId } from "@/lib/platform/sponsors";
+import type { Recurring, TemplateStatus, Throttling } from "@/lib/platform/template-form";
+import type { CatalogueZone } from "./catalogue";
 import type { AlertType, LedgerType, Role } from "@/lib/platform/types";
 
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 21;
 
 export type DUser = {
   id: string;
@@ -53,15 +56,64 @@ export type DReseller = {
 
 export type DCustomer = { id: string; name: string; email: string; phone: string; resellerId: string | null; createdAt: string };
 
+/**
+ * A package template: the supplier's "Prepaid package template" (named
+ * "plan" in the code and the API, as the backend does). Supplier fields:
+ * name, sponsor, location zone, data, validity, hotspot, throttling,
+ * recurring, priority, cost and the destination list. Ours: the lifecycle
+ * (Draft / Available / Retired), which resellers may assign it, the hold
+ * override, and whether renewals run for the whole template.
+ */
 export type DPlan = {
   id: string;
   name: string;
+  /** eSIM sponsor; always the zone's sponsor. */
+  sponsor: SponsorId;
   zoneId: string;
   dataBytes: number;
   validityDays: number;
-  status: "draft" | "active" | "inactive";
+  /** Our lifecycle: Draft (not sellable), Available (resellers can assign it), Retired (no new sales; packages keep working). */
+  status: TemplateStatus;
+  /** Supplier "Priority": when an eSIM has several packages, which is used first (BB-42). */
+  priority: number;
+  /** Supplier destination list (read only here, preserved on edit); null = none. */
+  destinationList: string | null;
+  /** "Renewals: paused" for every package of this template (with the reason), or null = running. */
+  renewalsPaused: { reason: string; at: string; by: string } | null;
   holdOverride: number | null;
+  /** The supplier's "Cost (€)": informational, stored with the template; billing uses per-MB network prices. */
+  costEur: number | null;
+  hotspot: boolean;
+  throttling: Throttling | null;
+  recurring: Recurring | null;
+  /** Resellers allowed to assign it; null = all. */
+  allowedResellerIds: string[] | null;
+  /** The template's id at the supplier (OCS), once it exists there. */
+  ocsId: string | null;
   createdAt: string;
+};
+
+/**
+ * A recurring series on one eSIM: a recurring template creates a new package
+ * each period, up to `total` packages (null = until stopped). Each renewal
+ * takes a new hold under the same funding rules.
+ */
+export type DRenewal = {
+  id: string;
+  esimId: string;
+  planId: string;
+  resellerId: string | null;
+  /** Packages in the series (null = renews until stopped). */
+  total: number | null;
+  /** Packages created so far (the newest is number `created`). */
+  created: number;
+  status: "running" | "stopped" | "finished";
+  /** Date (YYYY-MM-DD) the next package is created, while running. */
+  nextOn: string | null;
+  stoppedAt: string | null;
+  stoppedBy: string | null;
+  /** Stopped by "Renewals: paused" on the template (resuming the template resumes it). */
+  pausedByTemplate?: boolean;
 };
 
 export type DResellerPlan = {
@@ -122,6 +174,8 @@ export type DSupplierAccount = {
 export type DEsim = {
   id: string;
   iccid: string;
+  /** Every package on it comes from a template of this sponsor. */
+  sponsor: SponsorId;
   status: EsimStatus;
   suspendedBy: SuspendedBy | null;
   installStatus: InstallStatus;
@@ -160,6 +214,9 @@ export type DPackage = {
    */
   legs?: { from: number; networkId: string; altNetworkId: string | null }[];
   holdId: string;
+  /** A recurring series: its id and this package's number in it (1-based). */
+  renewalId?: string | null;
+  renewalIndex?: number | null;
   /** Charged so far, split by status (EUR, in the buyer's prices). */
   chargedFinal: number;
   chargedEstimated: number;
@@ -168,7 +225,8 @@ export type DPackage = {
 
 export type DOrder = {
   id: string;
-  type: "new_esim" | "add_plan";
+  /** "add_plan" = Assign package; "renewal" = the next package of a recurring series. */
+  type: "new_esim" | "add_plan" | "renewal";
   esimId: string | null;
   packageId: string | null;
   planId: string;
@@ -267,8 +325,8 @@ export type DAlert = {
 /** Usage threshold rule: at this % of a plan's data, notify or suspend the eSIM. */
 export type DAlertRule = { id: string; thresholdPercent: number; action: "notify" | "auto_suspend"; enabled: boolean; createdAt: string; createdBy: string; updatedAt: string };
 
-/** A delivery of free eSIMs into the supplier pool. */
-export type DStockDelivery = { id: string; date: string; count: number; reference: string };
+/** A delivery of free eSIMs into the supplier pool (one sponsor). */
+export type DStockDelivery = { id: string; date: string; count: number; reference: string; sponsor: SponsorId };
 
 export type DSettings = {
   defaultMarkupPercent: number;
@@ -278,6 +336,7 @@ export type DSettings = {
   houseWalletLowThreshold: number;
   watermark: Record<"statement" | "receipt" | "invoice" | "usage_report" | "price_list", boolean>;
   taxWording: string;
+  priceListUpdateMethod: "sync" | "csv_import";
   lowWalletThreshold: number;
   lowStockThreshold: number;
   /** Dashboard runway colours: amber below the warning, red below the critical number of days. */
@@ -287,7 +346,17 @@ export type DSettings = {
   stockRunwayCriticalDays: number;
   dailySaleLimit: number;
   saleCap: number;
+  /** Free eSIMs in total (the sum of `freeStockBySponsor`). */
   freeStock: number;
+  freeStockBySponsor: Record<SponsorId, number>;
+  /** Last "Sync from OCS" of the package templates. */
+  templatesSyncedAt: string;
+  /**
+   * How templates are created and edited: through the supplier API, or by
+   * hand in the OCS portal (the wizard ends with the values to copy, then
+   * "Sync from OCS"). Backlog BB-37.
+   */
+  templateWriteMethod: "api" | "ocs_portal";
 };
 
 export type DState = {
@@ -311,10 +380,13 @@ export type DState = {
   resellers: DReseller[];
   customers: DCustomer[];
   plans: DPlan[];
+  /** Location zones built here ("Build a zone"), added to the supplier's zones. */
+  builtZones: CatalogueZone[];
   resellerPlans: DResellerPlan[];
   discounts: DDiscount[];
   esims: DEsim[];
   packages: DPackage[];
+  renewals: DRenewal[];
   orders: DOrder[];
   wallets: DWallet[];
   holds: DHold[];
@@ -326,6 +398,8 @@ export type DState = {
   /** Days whose usage report is late (still estimated), per reseller id ("house" for direct). */
   lateDays: Record<string, string[]>;
   priceVersions: DPriceVersion[];
+  /** Supplier €/MB set by a price list import, over the reference catalogue (network id → price). */
+  costOverrides: Record<string, number>;
   markupHistory: DMarkupChange[];
   supplier: DSupplierAccount;
   alerts: DAlert[];
@@ -333,6 +407,8 @@ export type DState = {
   stockDeliveries: DStockDelivery[];
   /** Manual "Sync now" runs of supplier jobs (job id → ISO time); scheduled runs are derived from the clock. */
   jobRuns: Record<string, string>;
+  /** Templates waiting to be entered by hand in the OCS portal (guide mode); "Sync from OCS" brings them in. */
+  pendingOcsTemplates?: { planId: string | null; name: string; input: import("@/lib/platform/template-form").TemplateInput }[];
   /** An authenticator set-up in progress (secret not yet confirmed). */
   mfaSetup: { userId: string; secret: string } | null;
   /** Password reset links sent (demo: shown on screen instead of emailed). */

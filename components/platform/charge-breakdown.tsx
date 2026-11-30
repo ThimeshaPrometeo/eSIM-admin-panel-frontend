@@ -70,13 +70,13 @@ function ChargeBreakdownBody({ data }: { data: ChargeBreakdown }) {
       <div className="rounded-control border border-border bg-surface-2/60 p-4 text-small text-fg-2">
         {tenant ? (
           <>
-            Each line: <span className="font-mono text-fg">MB × Yesim €/MB × (1 + markup) × (1 − discount)</span>, with the rates in force that day. A plan&apos;s
+            Each line: <span className="font-mono text-fg">MB × Yesim €/MB × (1 + markup) × (1 − discount)</span>, with the rates in force that day. A package&apos;s
             charge for a day is its lines added up and rounded to the cent once. Direct sales are charged to the house wallet at Yesim cost; their revenue is the
             retail price.
           </>
         ) : (
           <>
-            Each line: <span className="font-mono text-fg">MB × your price per MB</span> on the network the phone used that day. A plan&apos;s charge for a day is
+            Each line: <span className="font-mono text-fg">MB × your price per MB</span> on the network the phone used that day. A package&apos;s charge for a day is
             its lines added up and rounded to the cent once.
           </>
         )}{" "}

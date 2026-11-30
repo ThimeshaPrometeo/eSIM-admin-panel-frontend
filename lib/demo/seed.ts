@@ -9,11 +9,12 @@ import { addDays, dateInZone, daysBetween, DEFAULT_TIME_ZONE, formatDate } from 
 import type { Grants } from "@/lib/platform/permission-matrix";
 import type { InstallStatus } from "@/lib/platform/status";
 import { BYTES } from "@/lib/platform/units";
-import { CATALOGUE, zoneNetworks } from "./catalogue";
+import { applyCostOverrides, CATALOGUE, zoneNetworks } from "./catalogue";
 import { forEachPackageDay, packageCharges } from "./rating";
 import { available } from "./derive";
 import { demoIp } from "./ip";
-import type { DAlert, DAudit, DEsim, DHold, DLedger, DNotification, DOrder, DPackage, DPlan, DState, DTopup, DUsage, DUser } from "./model";
+import { periodDays } from "@/lib/platform/template-form";
+import type { DAlert, DAudit, DEsim, DHold, DLedger, DNotification, DOrder, DPackage, DPlan, DRenewal, DState, DTopup, DUsage, DUser } from "./model";
 import { SCHEMA_VERSION } from "./model";
 import { buyerPricePerMb, holdFor, round2, type Buyer } from "./pricing";
 import { createRng, luhn, type Rng } from "./rng";
@@ -29,18 +30,27 @@ function instant(today: string, offset: number, hour = 10, minute = 0) {
 }
 
 /*
- * Where our customers really use data (docs/demo-data.md §2). Each plan zone
- * has named destinations with their weight; every other country in the zone
- * shares the zone's tail weight, cheaper countries more often (real traffic
+ * Where our customers really use data (docs/demo-data.md §2). Each plan has
+ * named destinations with their weight; every other country in its zone
+ * shares the plan's tail weight, cheaper countries more often (real traffic
  * goes where data is affordable). By data: Italy, Spain, the UAE, Thailand
  * and Morocco carry about 60–70%; by revenue Morocco and the UAE rank higher
  * because their networks are expensive.
  */
-const ZONE_MIX: Record<string, { named: readonly (readonly [string, number])[]; tail: number }> = {
-  lz79313: { named: [["IT", 1]], tail: 0 },
-  "z-europe30": { named: [["IT", 31], ["ES", 26]], tail: 43 },
-  "z-asia": { named: [["AE", 44], ["TH", 34]], tail: 26 },
-  "z-world": { named: [["MA", 20], ["AE", 8], ["TH", 6]], tail: 66 },
+const PLAN_MIX: Record<string, { named: readonly (readonly [string, number])[]; tail: number }> = {
+  // the Italy zone: Italy only
+  "t-italy": { named: [["IT", 1]], tail: 0 },
+  "t-italy-5m": { named: [["IT", 1]], tail: 0 },
+  "t-italy-50": { named: [["IT", 1]], tail: 0 },
+  "t-italy-2m": { named: [["IT", 1]], tail: 0 },
+  // ENIGMA_LZ: mostly European trips (Italy, Spain), Cesare also Morocco
+  "t-enigma": { named: [["IT", 26], ["ES", 30]], tail: 44 },
+  "t-cesare-6m": { named: [["IT", 26], ["ES", 24], ["MA", 11]], tail: 39 },
+  "t-spicce-6m": { named: [["IT", 34], ["ES", 22]], tail: 44 },
+  // Orange (SP06): mostly the UAE and Thailand
+  "t-orange-spiccia": { named: [["AE", 44], ["TH", 34]], tail: 26 },
+  "t-orange-50": { named: [["AE", 16], ["TH", 22]], tail: 62 },
+  "t-orange-50-6m": { named: [["AE", 16], ["TH", 22]], tail: 62 },
 };
 /** Operator shares where we know them; elsewhere a country's networks get falling weights. */
 const OPERATOR_MIX: Record<string, readonly (readonly [RegExp, number])[]> = {
@@ -77,8 +87,8 @@ function cheapness(nets: Network[]) {
 }
 
 /** A country to visit in a zone (not one of `exclude`). */
-function pickCountry(rng: Rng, zoneId: string, exclude: string[] = []): string {
-  const mix = ZONE_MIX[zoneId];
+function pickCountry(rng: Rng, planId: string, zoneId: string, exclude: string[] = []): string {
+  const mix = PLAN_MIX[planId];
   const countries = zoneCountries(zoneId);
   const named = new Map(mix?.named ?? []);
   const tail = [...countries].filter(([iso]) => !named.has(iso) && !exclude.includes(iso));
@@ -108,13 +118,14 @@ function pickOperator(rng: Rng, zoneId: string, iso: string, not?: string): Netw
  * three countries (e.g. Italy, then France, then Spain), the usage days split
  * between them. On some legs the phone also roams onto a second operator.
  */
-function planTrip(rng: Rng, zoneId: string, days: number) {
-  const legsWanted = zoneId === "lz79313" ? 1 : rng.weighted([[1, 64], [2, 25], [3, 11]] as const);
+function planTrip(rng: Rng, plan: Pick<DPlan, "id" | "zoneId">, days: number) {
+  const zoneId = plan.zoneId;
+  const legsWanted = zoneCountries(zoneId).size <= 1 ? 1 : rng.weighted([[1, 64], [2, 25], [3, 11]] as const);
   const visited: string[] = [];
   const cuts = [0, ...Array.from({ length: legsWanted - 1 }, () => Math.floor(rng.float(0.2, 0.85) * days))].sort((a, b) => a - b);
   const legs: { from: number; networkId: string; altNetworkId: string | null }[] = [];
   for (const from of cuts) {
-    const iso = pickCountry(rng, zoneId, visited);
+    const iso = pickCountry(rng, plan.id, zoneId, visited);
     visited.push(iso);
     const net = pickOperator(rng, zoneId, iso);
     if (!net) continue;
@@ -125,6 +136,8 @@ function planTrip(rng: Rng, zoneId: string, days: number) {
 }
 
 export function createSeed(now: Date = new Date()): DState {
+  // a new demo starts from the reference supplier prices (no imports yet)
+  applyCostOverrides({});
   const rng = createRng(SEED);
   const today = dateInZone(now, DEFAULT_TIME_ZONE);
   // nothing happens in the future: a time later today than "now" moves to earlier today (deterministic)
@@ -163,10 +176,10 @@ export function createSeed(now: Date = new Date()): DState {
   const resellers = [
     { id: "r1", companyName: "Lanka Roam Travels", contactName: "Amaya Jayasuriya", email: "amaya@lankaroam.example", phone: "+94 77 412 3388", status: "active" as const, markupPercent: 25, createdAt: at(-240) },
     { id: "r2", companyName: "Blue Horizon Tours", contactName: "Thilan Wickramasinghe", email: "thilan@bluehorizon.example", phone: "+94 71 220 9145", status: "active" as const, markupPercent: 15, createdAt: at(-300) },
-    { id: "r3", companyName: "Nomad Connect", contactName: "Rehan Gunawardena", email: "rehan@nomadconnect.example", phone: "+94 76 551 0072", status: "active" as const, markupPercent: 40, createdAt: at(-180) },
-    { id: "r4", companyName: "Coral Bay Holidays", contactName: "Shanika de Silva", email: "shanika@coralbay.example", phone: "+94 70 318 6620", status: "active" as const, markupPercent: 30, createdAt: at(-120) },
+    { id: "r3", companyName: "Nomad Connect", contactName: "Rehan Gunawardena", email: "rehan@nomadconnect.example", phone: "+94 76 551 0072", status: "active" as const, markupPercent: 22, createdAt: at(-180) },
+    { id: "r4", companyName: "Coral Bay Holidays", contactName: "Shanika de Silva", email: "shanika@coralbay.example", phone: "+94 70 318 6620", status: "active" as const, markupPercent: 18, createdAt: at(-120) },
     { id: "r5", companyName: "Atlas Mobile Partners", contactName: "Pradeep Kumara", email: "pradeep@atlasmobile.example", phone: "+94 75 904 2231", status: "active" as const, markupPercent: 20, createdAt: at(-150) },
-    { id: "r6", companyName: "Sunset Trails", contactName: "Malsha Herath", email: "malsha@sunsettrails.example", phone: "+94 72 667 1409", status: "suspended" as const, markupPercent: 35, createdAt: at(-200) },
+    { id: "r6", companyName: "Sunset Trails", contactName: "Malsha Herath", email: "malsha@sunsettrails.example", phone: "+94 72 667 1409", status: "suspended" as const, markupPercent: 24, createdAt: at(-200) },
   ];
 
   const user = (u: Partial<DUser> & Pick<DUser, "id" | "username" | "fullName" | "email" | "role">): DUser => ({
@@ -255,17 +268,59 @@ export function createSeed(now: Date = new Date()): DState {
 
   // ------------------------------------------------------------ catalogue
   const GB = BYTES.GB;
+  /*
+   * The account's real package templates (OCS "Prepaid package templates"):
+   * Italy, Italy 5 months, Italy 50GB, Italy 2 months (zone Italy, SP05);
+   * Orange 50GB, Orange Spiccia, Orange 50GB 6 Months (zone Orange, SP06);
+   * ENIGMA_PLAN, 6 months Cesare, Schede Spicce 6 mesi (ENIGMA_LZ, SP05).
+   * Valid 31 days and renewing monthly (as many packages as the name says:
+   * Italy 7, or until stopped), except Italy 2 months (65 days, no renewal).
+   * Italy (supplier ID 1262510) is 30 GB, priority 1, destination list Italy.
+   * Throttling off, hotspot allowed. Data amounts the names don't give are
+   * the demo's choice. ENIGMA_LZ and Orange reach €38/GB at their dearest
+   * network, so a hold at the highest price would be €380 for 10 GB: those
+   * templates carry a hold set by the admin (about €12.80 per GB, €320 for
+   * 50 GB). The Italy zone's holds are calculated.
+   * Lifecycle for the demo: Italy 50GB is a Draft (never sold), Orange 50GB
+   * is Retired (no new sales; its packages keep working); the rest Available.
+   */
+  const ENIGMA = "lz51012";
+  const ITALY = "lz79313";
+  const ORANGE = "z-orange";
+  const monthly = (renewals: number | null): DPlan["recurring"] => ({ period: "monthly", every: 1, renewals, carryOver: false });
+  const template = (id: string, ocsId: string, name: string, sponsor: DPlan["sponsor"], zoneId: string, gb: number, validityDays: number, recurring: DPlan["recurring"], holdOverride: number | null, created: number, extra: Partial<DPlan> = {}): DPlan => ({
+    id,
+    name,
+    sponsor,
+    zoneId,
+    dataBytes: gb * GB,
+    validityDays,
+    status: "available",
+    priority: 1,
+    destinationList: null,
+    renewalsPaused: null,
+    holdOverride,
+    costEur: null,
+    hotspot: true,
+    throttling: null,
+    recurring,
+    allowedResellerIds: null,
+    ocsId,
+    createdAt: at(created),
+    ...extra,
+  });
   const plans: DPlan[] = [
-    { id: "p-it1", name: "Italy 1 GB", zoneId: "lz79313", dataBytes: 1 * GB, validityDays: 7, status: "active", holdOverride: null, createdAt: at(-200) },
-    { id: "p-it3", name: "Italy 3 GB", zoneId: "lz79313", dataBytes: 3 * GB, validityDays: 15, status: "active", holdOverride: null, createdAt: at(-200) },
-    { id: "p-it5", name: "Italy 5 GB", zoneId: "lz79313", dataBytes: 5 * GB, validityDays: 30, status: "active", holdOverride: null, createdAt: at(-200) },
-    { id: "p-eu5", name: "Europe 5 GB", zoneId: "z-europe30", dataBytes: 5 * GB, validityDays: 15, status: "active", holdOverride: null, createdAt: at(-180) },
-    { id: "p-eu10", name: "Europe 10 GB", zoneId: "z-europe30", dataBytes: 10 * GB, validityDays: 30, status: "active", holdOverride: null, createdAt: at(-180) },
-    { id: "p-eu20", name: "Europe 20 GB", zoneId: "z-europe30", dataBytes: 20 * GB, validityDays: 30, status: "active", holdOverride: null, createdAt: at(-180) },
-    { id: "p-asia5", name: "Asia 5 GB", zoneId: "z-asia", dataBytes: 5 * GB, validityDays: 15, status: "active", holdOverride: null, createdAt: at(-160) },
-    { id: "p-world10", name: "Worldwide 10 GB", zoneId: "z-world", dataBytes: 10 * GB, validityDays: 30, status: "active", holdOverride: 150, createdAt: at(-150) },
-    { id: "p-it10", name: "Italy 10 GB", zoneId: "lz79313", dataBytes: 10 * GB, validityDays: 30, status: "draft", holdOverride: null, createdAt: at(-6) },
-    { id: "p-eu3", name: "Europe 3 GB", zoneId: "z-europe30", dataBytes: 3 * GB, validityDays: 7, status: "inactive", holdOverride: null, createdAt: at(-220) },
+    template("t-italy", "1262510", "Italy", "SP05", ITALY, 30, 31, monthly(7), null, -220, { destinationList: "Italy" }),
+    template("t-italy-5m", "1262514", "Italy 5 months", "SP05", ITALY, 10, 31, monthly(5), null, -210, { costEur: 45 }),
+    template("t-italy-50", "1262531", "Italy 50GB", "SP05", ITALY, 50, 31, monthly(null), null, -12, { status: "draft" }),
+    template("t-italy-2m", "1262517", "Italy 2 months", "SP05", ITALY, 20, 65, null, null, -200),
+    template("t-orange-50", "1262522", "Orange 50GB", "SP06", ORANGE, 50, 31, monthly(null), 320, -150, { status: "retired" }),
+    template("t-orange-spiccia", "1262520", "Orange Spiccia", "SP06", ORANGE, 10, 31, monthly(null), 128, -160),
+    // only Nomad Connect may assign it (our "which resellers may sell it")
+    template("t-orange-50-6m", "1262527", "Orange 50GB 6 Months", "SP06", ORANGE, 50, 31, monthly(6), 320, -90, { allowedResellerIds: ["r3"] }),
+    template("t-enigma", "1262502", "ENIGMA_PLAN", "SP05", ENIGMA, 10, 31, monthly(null), 128, -180),
+    template("t-cesare-6m", "1262505", "6 months Cesare", "SP05", ENIGMA, 20, 31, monthly(6), 256, -180),
+    template("t-spicce-6m", "1262508", "Schede Spicce 6 mesi", "SP05", ENIGMA, 5, 31, monthly(6), 64, -170),
   ];
   const planById = new Map(plans.map((p) => [p.id, p]));
 
@@ -280,7 +335,7 @@ export function createSeed(now: Date = new Date()): DState {
     endedAt: null,
     createdBy: "u-admin",
   });
-  const discounts = [discount("d1", "r1", null, 5, -90), discount("d2", "r1", "p-it3", 10, -60), discount("d3", "r3", null, 8, -75), discount("d4", "r5", "p-eu10", 3, -40)];
+  const discounts = [discount("d1", "r1", null, 5, -90), discount("d2", "r1", "t-italy-5m", 10, -60), discount("d3", "r3", null, 8, -75), discount("d4", "r5", "t-cesare-6m", 3, -40)];
 
   // ---- Yesim price list history: two versions inside the last 90 days (some networks up, some down)
   const net = (iso2: string, operator: RegExp) => CATALOGUE.networks.find((n) => n.iso2 === iso2 && operator.test(n.operator) && isPriced(n));
@@ -306,12 +361,12 @@ export function createSeed(now: Date = new Date()): DState {
   ];
 
   // ---- markup history: everyone starts at their first markup; two resellers changed since
-  const houseRetail = { id: "mh-house-0", resellerId: "house", effectiveAt: at(-300), markupPercent: 60, previousPercent: null, changedAt: at(-300), changedBy: "u-admin", reason: "Starting retail markup" };
+  const houseRetail = { id: "mh-house-0", resellerId: "house", effectiveAt: at(-300), markupPercent: 25, previousPercent: null, changedAt: at(-300), changedBy: "u-admin", reason: "Starting retail markup" };
   const resellerMarkups = resellers.flatMap((r) => {
     // the starting markup applies from the moment the reseller was added
     const changes: Record<string, { from: number; offset: number; reason: string; first: number }> = {
       r2: { first: 12, from: 15, offset: -50, reason: "Volume agreement renewed" },
-      r3: { first: 35, from: 40, offset: -20, reason: "Higher support cost for long-stay customers" },
+      r3: { first: 20, from: 22, offset: -20, reason: "Higher support cost for long-stay customers" },
     };
     const c = changes[r.id];
     const first = { id: `mh-${r.id}-0`, resellerId: r.id, effectiveAt: r.createdAt, markupPercent: c?.first ?? r.markupPercent, previousPercent: null, changedAt: r.createdAt, changedBy: "u-admin", reason: "Starting markup" };
@@ -320,20 +375,21 @@ export function createSeed(now: Date = new Date()): DState {
   const markupHistory = [houseRetail, ...resellerMarkups];
 
   const resellerPlans = [
-    { id: "rp1", resellerId: "r1", planId: "p-it3", name: "Rome weekend", description: "Three days of maps, messages and photos around Rome.", sellingPrice: 19, status: "active" as const, createdAt: at(-80) },
-    { id: "rp2", resellerId: "r1", planId: "p-eu10", name: "Europe explorer", description: "A month across 30 countries.", sellingPrice: 39, status: "active" as const, createdAt: at(-70) },
-    { id: "rp3", resellerId: "r1", planId: "p-asia5", name: "Maldives and beyond", description: "", sellingPrice: 24, status: "inactive" as const, createdAt: at(-110) },
-    { id: "rp4", resellerId: "r2", planId: "p-eu5", name: "Blue Europe 5", description: "Our best seller for two-week tours.", sellingPrice: 22, status: "active" as const, createdAt: at(-150) },
-    { id: "rp5", resellerId: "r3", planId: "p-world10", name: "Nomad anywhere", description: "", sellingPrice: 79, status: "active" as const, createdAt: at(-60) },
+    { id: "rp1", resellerId: "r1", planId: "t-italy-5m", name: "Rome season", description: "Ten GB a month in Italy for five months.", sellingPrice: 19, status: "active" as const, createdAt: at(-80) },
+    { id: "rp2", resellerId: "r1", planId: "t-cesare-6m", name: "Europe explorer", description: "Six months across Europe and beyond, renewed monthly.", sellingPrice: 39, status: "active" as const, createdAt: at(-70) },
+    { id: "rp3", resellerId: "r1", planId: "t-orange-spiccia", name: "Maldives and beyond", description: "", sellingPrice: 24, status: "inactive" as const, createdAt: at(-110) },
+    { id: "rp4", resellerId: "r2", planId: "t-enigma", name: "Blue Europe", description: "Our best seller: renews monthly until the trip ends.", sellingPrice: 22, status: "active" as const, createdAt: at(-150) },
+    { id: "rp5", resellerId: "r3", planId: "t-orange-50-6m", name: "Nomad anywhere", description: "", sellingPrice: 79, status: "active" as const, createdAt: at(-60) },
   ];
 
   const settings = {
     defaultMarkupPercent: 25,
-    retailMarkupPercent: 60,
+    retailMarkupPercent: 25,
     spreadWarningRatio: 3,
     waitingPlanCancelDays: 30,
     houseWalletLowThreshold: 500,
     watermark: { statement: true, receipt: true, invoice: true, usage_report: true, price_list: true },
+    priceListUpdateMethod: "sync" as "sync" | "csv_import",
     taxWording: "Prices exclude VAT. Telecommunication services supplied under the reverse charge where applicable.",
     lowWalletThreshold: 50,
     lowStockThreshold: 20,
@@ -344,6 +400,9 @@ export function createSeed(now: Date = new Date()): DState {
     dailySaleLimit: 50,
     saleCap: 500,
     freeStock: 57,
+    freeStockBySponsor: { SP05: 41, SP06: 16 },
+    templatesSyncedAt: new Date(now.getTime() - 95 * 60000).toISOString(),
+    templateWriteMethod: "api" as "api" | "ocs_portal",
   };
 
   const s: DState = {
@@ -359,10 +418,12 @@ export function createSeed(now: Date = new Date()): DState {
     resellers,
     customers,
     plans,
+    builtZones: [],
     resellerPlans,
     discounts,
     esims: [],
     packages: [],
+    renewals: [],
     orders: [],
     wallets: [
       { id: "w-house", kind: "house", resellerId: null, balance: 0, outstanding: 0, lowThreshold: settings.houseWalletLowThreshold },
@@ -376,6 +437,7 @@ export function createSeed(now: Date = new Date()): DState {
     usage: {},
     lateDays: { r2: [addDays(today, -3)] },
     priceVersions,
+    costOverrides: {},
     markupHistory,
     supplier: { deposits: [], reportedBalance: 0, reportedAt: now.toISOString(), tolerance: 5 },
     alerts: [],
@@ -409,7 +471,11 @@ export function createSeed(now: Date = new Date()): DState {
   type PlanStory = "active" | "pending" | "expired" | "deleted";
 
   /** Adds a package with its order, hold and usage. `start` = first day of use (offset), null = not started. */
-  const addPackage = (e: DEsim, plan: DPlan, opts: { start: number | null; created: number; story: PlanStory; type: "new_esim" | "add_plan"; network?: Network }) => {
+  const addPackage = (
+    e: DEsim,
+    plan: DPlan,
+    opts: { start: number | null; created: number; story: PlanStory; type: DOrder["type"]; network?: Network; renewal?: { id: string; index: number } },
+  ) => {
     const buyer = buyerOf(e.resellerId);
     // the trip is planned once the number of usage days is known (below)
     let legs = opts.network ? [{ from: 0, networkId: opts.network.id, altNetworkId: null as string | null }] : null;
@@ -436,21 +502,22 @@ export function createSeed(now: Date = new Date()): DState {
       // travellers use most of their plan; heavy users run out before it ends
       const intensity = rng.float(0.7, 1.9);
       for (let d = 0; d < days; d++) {
-        const want = rng.chance(0.12) ? 0 : (limitMb / plan.validityDays) * intensity * rng.float(0.3, 1.7);
+        // a traveller's typical day stays under ~600 MB even on a big plan (Orange 50GB)
+        const want = rng.chance(0.12) ? 0 : Math.min(limitMb / plan.validityDays, 600) * intensity * rng.float(0.3, 1.7);
         const v = Math.max(0, Math.min(want, limitMb - total));
         const rounded = Math.round(v * 10) / 10;
         mb.push(rounded);
         total += rounded;
       }
       s.usage[pkgId] = { start: addDays(today, opts.start), mb } satisfies DUsage;
-      legs ??= planTrip(rng, plan.zoneId, days);
+      legs ??= planTrip(rng, plan, days);
       const depleted = total >= limitMb - 0.05;
       state = opts.story === "deleted" ? "deleted" : opts.start + plan.validityDays <= 0 ? (depleted ? "depleted" : "expired") : depleted ? "depleted" : "active";
       if (deletedOn !== null) expiresAt = at(deletedOn, 12);
     }
 
     // not started yet: where it will be used
-    legs ??= planTrip(rng, plan.zoneId, 1);
+    legs ??= planTrip(rng, plan, 1);
     const current = legs[legs.length - 1]!;
     const live = state === "active" || state === "pending_activation";
     const hold: DHold = {
@@ -483,6 +550,8 @@ export function createSeed(now: Date = new Date()): DState {
       altNetworkId: current.altNetworkId,
       ...(legs.length > 1 ? { legs } : {}),
       holdId,
+      renewalId: opts.renewal?.id ?? null,
+      renewalIndex: opts.renewal?.index ?? null,
       chargedFinal: 0,
       chargedEstimated: 0,
       createdAt,
@@ -515,11 +584,12 @@ export function createSeed(now: Date = new Date()): DState {
     return { pkg, hold, order };
   };
 
-  const newEsim = (resellerId: string | null, created: number): DEsim => {
+  const newEsim = (resellerId: string | null, created: number, sponsor: DEsim["sponsor"]): DEsim => {
     const own = customers.filter((c) => c.resellerId === resellerId);
     const e: DEsim = {
       id: id("e"),
       iccid: newIccid(),
+      sponsor,
       status: "ACTIVE",
       suspendedBy: null,
       installStatus: "installed",
@@ -535,18 +605,92 @@ export function createSeed(now: Date = new Date()): DState {
     return e;
   };
 
-  const PLAN_WEIGHTS = [["p-it3", 4], ["p-it1", 1], ["p-it5", 3], ["p-eu5", 4], ["p-eu10", 6], ["p-eu20", 4], ["p-asia5", 4], ["p-world10", 3]] as const;
+  const TEMPLATE_WEIGHTS = [
+    // Italy 50GB is a Draft: never sold
+    ["t-italy", 3], ["t-italy-5m", 3], ["t-italy-2m", 2],
+    ["t-enigma", 5], ["t-cesare-6m", 5], ["t-spicce-6m", 4],
+    ["t-orange-spiccia", 3], ["t-orange-50", 1], ["t-orange-50-6m", 1],
+  ] as const;
   // eSIMs sold in the last 90 days, per buyer (null = direct sales)
-  const COUNTS: [string | null, number][] = [[null, 25], ["r2", 445], ["r1", 360], ["r3", 190], ["r5", 8], ["r4", 6], ["r6", 4]];
+  // fewer eSIMs than one-off packages would need: each recurring series adds a package a month
+  const COUNTS: [string | null, number][] = [[null, 16], ["r2", 290], ["r1", 235], ["r3", 125], ["r5", 8], ["r4", 6], ["r6", 4]];
+  const mayAssign = (plan: DPlan, owner: string | null) => !plan.allowedResellerIds || (owner !== null && plan.allowedResellerIds.includes(owner));
+
+  /** A user of the owner stopped a series (or the admin). */
+  const stopper = (owner: string | null) => (owner ? `u-${owner}` : "u-admin");
+
+  /**
+   * A recurring template on one eSIM: a new package each period, contiguous,
+   * each with its own order (the first "new_esim", then "renewal") and hold.
+   * Packages before the 90-day window aren't kept, but they still count in
+   * the series (the newest is number `k + 1`).
+   */
+  const addSeries = (owner: string | null, plan: DPlan, story: PlanStory, quiet: boolean) => {
+    const period = periodDays(plan.recurring!, plan.validityDays);
+    const total = plan.recurring!.renewals;
+    const maxK = Math.max(0, (total ?? 5) - 1);
+    let k: number;
+    let curStart: number | null;
+    if (story === "pending") {
+      k = 0;
+      curStart = null;
+    } else if (story === "active") {
+      k = rng.int(0, Math.min(maxK, 4));
+      curStart = -rng.int(0, Math.min(period - 1, 20));
+    } else if (story === "deleted") {
+      k = rng.int(0, Math.min(maxK, 2));
+      curStart = -rng.int(0, Math.min(period - 1, 20));
+    } else {
+      // ended: all its packages used, or stopped early by the owner
+      k = total !== null && rng.chance(0.6) ? total - 1 : rng.int(0, Math.min(maxK, 3));
+      curStart = -(period + rng.int(1, quiet ? 25 : 30));
+    }
+    const first = curStart === null ? -rng.int(0, 12) : curStart - k * period;
+    const e = newEsim(owner, curStart === null ? first : first - rng.int(0, 2), plan.sponsor);
+    const finishedAll = total !== null && k + 1 >= total;
+    const status: DRenewal["status"] = story === "active" ? (finishedAll ? "finished" : "running") : story === "pending" ? "running" : story === "expired" && finishedAll ? "finished" : "stopped";
+    const r: DRenewal = {
+      id: id("rn"),
+      esimId: e.id,
+      planId: plan.id,
+      resellerId: owner,
+      total,
+      created: k + 1,
+      status,
+      nextOn: status === "running" && curStart !== null ? addDays(today, curStart + period) : null,
+      stoppedAt: status === "stopped" ? at(Math.min(0, (curStart ?? 0) + (story === "deleted" ? 1 : period - rng.int(1, 10))), 15, 10) : null,
+      stoppedBy: status === "stopped" ? stopper(owner) : null,
+    };
+    s.renewals.push(r);
+    for (let j = 0; j <= k; j++) {
+      const start = curStart === null ? null : curStart - (k - j) * period;
+      if (start !== null && start < -(DAYS - 1)) continue;
+      addPackage(e, plan, {
+        start,
+        created: start === null ? first : j === 0 ? start - rng.int(0, 2) : start,
+        story: j === k ? story : "expired",
+        type: j === 0 ? "new_esim" : "renewal",
+        renewal: { id: r.id, index: j + 1 },
+      });
+    }
+    return e;
+  };
 
   for (const [owner, count] of COUNTS) {
     for (let i = 0; i < count; i++) {
-      // r4, r5 and r6 have no running plans (zero balance, outstanding, suspended)
+      // r4, r5 and r6 have no running packages (zero balance, outstanding, suspended)
       const quiet = owner === "r4" || owner === "r5" || owner === "r6";
-      const n = rng.weighted([[1, 60], [2, 30], [3, 10]] as const);
       const lastStory: PlanStory = quiet ? "expired" : rng.weighted([["active", 47], ["pending", 9], ["expired", 39], ["deleted", 5]] as const);
-      const chosen = Array.from({ length: n }, () => planById.get(rng.weighted(PLAN_WEIGHTS))!);
-      // timeline from the last plan backwards
+      const weights = TEMPLATE_WEIGHTS.filter(([id]) => mayAssign(planById.get(id)!, owner));
+      const firstPlan = planById.get(rng.weighted(weights))!;
+      if (firstPlan.recurring) {
+        addSeries(owner, firstPlan, lastStory, quiet);
+        continue;
+      }
+      // a template that doesn't renew: one to three packages assigned one after another
+      const n = rng.weighted([[1, 60], [2, 30], [3, 10]] as const);
+      const chosen = Array.from({ length: n }, () => firstPlan);
+      // timeline from the last package backwards
       const starts: (number | null)[] = [];
       const created: number[] = [];
       let next: number | null = null;
@@ -572,7 +716,7 @@ export function createSeed(now: Date = new Date()): DState {
         chosen.splice(0, chosen.length - 1);
       }
       const used = chosen.slice(chosen.length - starts.length);
-      const e = newEsim(owner, Math.min(...created));
+      const e = newEsim(owner, Math.min(...created), firstPlan.sponsor);
       used.forEach((plan, k) => {
         const story: PlanStory = k === used.length - 1 ? lastStory : "expired";
         addPackage(e, plan, { start: starts[k]!, created: created[k]!, story, type: k === 0 ? "new_esim" : "add_plan" });
@@ -582,25 +726,28 @@ export function createSeed(now: Date = new Date()): DState {
 
   const pkgsOf = (esimId: string) => s.packages.filter((p) => p.esimId === esimId);
   const esimsOf = (resellerId: string | null) => s.esims.filter((e) => e.resellerId === resellerId);
-  const liveEsims = (resellerId: string | null) => esimsOf(resellerId).filter((e) => pkgsOf(e.id).some((p) => p.state === "active"));
 
   // ---------------------------------------------------------------- stories
-  // r1: one add-plan waiting for funds (3 days ago) and one new eSIM blocked until funded (yesterday)
+  // r1: a renewal awaiting funds (Italy 5 months, month 3 of 5, due today) and one new eSIM blocked until funded (yesterday)
   {
-    const target = liveEsims("r1")[0]!;
-    const plan = planById.get("p-eu10")!;
-    const { pkg, hold, order } = addPackage(target, plan, { start: null, created: -3, story: "pending", type: "add_plan" });
+    const plan = planById.get("t-italy-5m")!;
+    const e = newEsim("r1", -64, plan.sponsor);
+    const r: DRenewal = { id: id("rn"), esimId: e.id, planId: plan.id, resellerId: "r1", total: 5, created: 3, status: "running", nextOn: null, stoppedAt: null, stoppedBy: null };
+    s.renewals.push(r);
+    addPackage(e, plan, { start: -62, created: -63, story: "expired", type: "new_esim", renewal: { id: r.id, index: 1 } });
+    addPackage(e, plan, { start: -31, created: -31, story: "expired", type: "renewal", renewal: { id: r.id, index: 2 } });
+    const { pkg, hold, order } = addPackage(e, plan, { start: null, created: 0, story: "pending", type: "renewal", renewal: { id: r.id, index: 3 } });
     hold.status = "waiting";
     hold.fundedAt = null;
     order.status = "awaiting_funds";
     order.funding = "waiting";
-    pkg.activation = "first_use";
+    pkg.activation = "now";
     pkg.activationDate = null;
   }
   {
-    const e = newEsim("r1", -1);
+    const e = newEsim("r1", -1, planById.get("t-italy-2m")!.sponsor);
     e.installStatus = "not_installed";
-    const { hold, order, pkg } = addPackage(e, planById.get("p-it5")!, { start: null, created: -1, story: "pending", type: "new_esim" });
+    const { hold, order, pkg } = addPackage(e, planById.get("t-italy-2m")!, { start: null, created: -1, story: "pending", type: "new_esim" });
     hold.status = "waiting";
     hold.fundedAt = null;
     order.funding = "waiting";
@@ -612,14 +759,18 @@ export function createSeed(now: Date = new Date()): DState {
     const p = s.packages.find((x) => x.state === "active" && s.esims.find((e) => e.id === x.esimId)?.resellerId === "r2")!;
     p.adminBlocked = true;
   }
-  // r5: Worldwide plan whose hold was used up on an expensive network; the overrun became an outstanding amount
+  // r5: Orange 50GB plan whose hold was used up on an expensive network; the overrun became an outstanding amount
   {
-    const e = newEsim("r5", -12);
-    const expensive = zoneNetworks("z-world").find((n) => n.iso2 === "ID" && (n.costPerMb ?? 0) > 0.05) ?? zoneNetworks("z-world").filter(isPriced).sort((a, b) => b.costPerMb! - a.costPerMb!)[0]!;
-    const { pkg, hold } = addPackage(e, planById.get("p-world10")!, { start: -10, created: -11, story: "active", type: "new_esim", network: expensive });
+    const e = newEsim("r5", -12, "SP06");
+    // its series was stopped by the admin when the overrun became outstanding
+    const rn: DRenewal = { id: id("rn"), esimId: e.id, planId: "t-orange-50", resellerId: "r5", total: null, created: 1, status: "stopped", nextOn: null, stoppedAt: at(-2, 9, 40), stoppedBy: "u-admin" };
+    s.renewals.push(rn);
+    const expensive = zoneNetworks("z-orange").find((n) => n.iso2 === "ID" && (n.costPerMb ?? 0) > 0.05) ?? zoneNetworks("z-orange").filter(isPriced).sort((a, b) => b.costPerMb! - a.costPerMb!)[0]!;
+    const { pkg, hold } = addPackage(e, planById.get("t-orange-50")!, { start: -10, created: -11, story: "active", type: "new_esim", network: expensive, renewal: { id: rn.id, index: 1 } });
     pkg.state = "active";
     pkg.altNetworkId = null;
-    hold.amount = 150;
+    // the template's hold (addPackage raised it to cover its random usage, replaced below)
+    hold.amount = holdFor(s, planById.get("t-orange-50")!, buyerOf("r5"));
     // heavy use on an expensive network: about €14 more than the hold
     const price = buyerPricePerMb(s, { kind: "reseller", resellerId: "r5" }, expensive, pkg.planId)!;
     const u = s.usage[pkg.id]!;
@@ -706,27 +857,27 @@ export function createSeed(now: Date = new Date()): DState {
       createdAt: at(created, rng.int(9, 19), rng.int(0, 59)),
     });
   };
-  failed("r2", "p-eu5", -21, "The supplier rejected the request. No money was taken; the hold was released.");
-  failed("r3", "p-asia5", -14, "The supplier did not answer in time. No money was taken; the hold was released.");
-  failed(null, "p-it3", -9, "The supplier rejected the request. No money was taken; the hold was released.");
-  failed("r1", "p-it1", -33, "No free eSIM was available. No money was taken; the hold was released.");
+  failed("r2", "t-enigma", -21, "The supplier rejected the request. No money was taken; the hold was released.");
+  failed("r3", "t-orange-spiccia", -14, "The supplier did not answer in time. No money was taken; the hold was released.");
+  failed(null, "t-italy-5m", -9, "The supplier rejected the request. No money was taken; the hold was released.");
+  failed("r1", "t-italy", -33, "No free eSIM was available. No money was taken; the hold was released.");
   s.orders.push({
     id: "o-verify",
     type: "new_esim",
     esimId: null,
     packageId: null,
-    planId: "p-it3",
+    planId: "t-italy-5m",
     resellerId: "r2",
     userId: "u-r2",
     status: "needs_check",
     funding: "active",
-    holdAmount: holdFor(s, planById.get("p-it3")!, buyerOf("r2")),
+    holdAmount: holdFor(s, planById.get("t-italy-5m")!, buyerOf("r2")),
     failureReason: null,
     idempotencyKey: null,
     retailAmount: null,
     createdAt: new Date(now.getTime() - 50 * 60000).toISOString(),
   });
-  for (const [r, plan, created] of [["r3", "p-eu10", -46], ["r1", "p-world10", -27]] as const)
+  for (const [r, plan, created] of [["r3", "t-cesare-6m", -46], ["r1", "t-orange-50", -27]] as const)
     s.orders.push({
       id: id("o"),
       type: "add_plan",
@@ -899,7 +1050,7 @@ export function createSeed(now: Date = new Date()): DState {
     const freeEnd2 = freeEnd1 - size1 + soldBetween(d2, d1);
     // the earlier delivery came before stock reached the warning (no alert)
     const size2 = Math.max(10, freeEnd2 + (soldOn.get(d2) ?? 0) - 22);
-    s.stockDeliveries.push({ id: "sd-1", date: d2, count: size2, reference: "STOCK-2026-03" }, { id: "sd-2", date: d1, count: size1, reference: "STOCK-2026-04" });
+    s.stockDeliveries.push({ id: "sd-1", date: d2, count: size2, reference: "STOCK-2026-03", sponsor: "SP05" }, { id: "sd-2", date: d1, count: size1, reference: "STOCK-2026-04", sponsor: "SP06" });
   }
 
   // -------------------------------------------------------------- alerts
@@ -940,9 +1091,9 @@ export function createSeed(now: Date = new Date()): DState {
     }
     const r5 = s.wallets.find((w) => w.id === "w-r5")!;
     if (r5.outstanding > 0)
-      s.alerts.push(alert({ type: "outstanding_balance", severity: "danger", title: "Outstanding amount: Atlas Mobile Partners", detail: `€${r5.outstanding.toFixed(2)} of usage wasn't covered by the hold. New plans are refused until it's paid.`, resellerId: "r5", href: "/esim/wallets/w-r5", status: "open", createdAt: ago(60 * 30) }));
+      s.alerts.push(alert({ type: "outstanding_balance", severity: "danger", title: "Outstanding amount: Atlas Mobile Partners", detail: `€${r5.outstanding.toFixed(2)} of usage wasn't covered by the hold. New packages are refused until it's paid.`, resellerId: "r5", href: "/esim/wallets/w-r5", status: "open", createdAt: ago(60 * 30) }));
     s.alerts.push(
-      alert({ type: "order_needs_check", severity: "warning", title: "An order is being verified", detail: "The supplier didn't confirm an Italy 3 GB sale for Blue Horizon Tours. Don't sell again until it's checked.", resellerId: "r2", href: "/esim/orders/o-verify", status: "open", createdAt: ago(50) }),
+      alert({ type: "order_needs_check", severity: "warning", title: "An order is being verified", detail: "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours. Don't sell again until it's checked.", resellerId: "r2", href: "/esim/orders/o-verify", status: "open", createdAt: ago(50) }),
       alert({ type: "usage_rating_late", severity: "warning", title: "Usage report is late: Blue Horizon Tours", detail: `Usage for ${formatDate(`${addDays(today, -3)}T12:00:00Z`)} is still estimated; the supplier's nightly report hasn't arrived.`, resellerId: "r2", href: "/esim/transactions", status: "acknowledged", createdAt: ago(60 * 20), updatedAt: ago(60 * 18), updatedBy: "u-support" }),
       alert({ type: "unpriced_network_usage", severity: "warning", title: "Usage on a network with no price", detail: "A phone used a network that has no Yesim price. That usage is held, not charged, until the price list has a price for it.", href: "/esim/coverage", status: "resolved", createdAt: at(-12, 4, 10), updatedAt: at(-11, 9, 30), updatedBy: "u-admin" }),
       alert({ type: "plan_held_by_daily_limit", severity: "danger", title: "Daily sale limit reached", detail: `All ${settings.dailySaleLimit} sales allowed by the supplier for the day were used; further sales were refused until midnight.`, status: "resolved", createdAt: at(-9, 17, 42), updatedAt: at(-8, 0, 1) }),
@@ -980,17 +1131,17 @@ export function createSeed(now: Date = new Date()): DState {
   const v = s.esims.find((e) => e.resellerId === "r1" && pkgsOf(e.id).some((p) => p.state === "active"))!;
   s.notifications.push(
     notify("u-admin", "Top-up request from Coral Bay Holidays", "€250.00 is waiting for approval.", "/esim/topup-requests", 120),
-    notify("u-admin", "An order is being verified", "The supplier didn't confirm an Italy 3 GB sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
+    notify("u-admin", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
     notify("u-admin", "Low wallet: Nomad Connect", "Available balance is below €50.00.", "/esim/wallets/w-r3", 60 * 9),
     notify("u-admin", "Usage report is late", "Blue Horizon Tours: usage for 3 days ago is still estimated.", "/esim/transactions", 60 * 20, true),
-    notify("u-admin", "Outstanding amount: Atlas Mobile Partners", `€${outstandingR5.toFixed(2)} of usage wasn't covered. New plans are refused until it's paid.`, "/esim/wallets/w-r5", 60 * 30, true),
+    notify("u-admin", "Outstanding amount: Atlas Mobile Partners", `€${outstandingR5.toFixed(2)} of usage wasn't covered. New packages are refused until it's paid.`, "/esim/wallets/w-r5", 60 * 30, true),
     notify("u-admin", "Stock running low", "23 free eSIMs left; the warning is at 20.", "/esim/inventory", 60 * 50, true),
-    notify("u-support", "An order is being verified", "The supplier didn't confirm an Italy 3 GB sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
+    notify("u-support", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
     notify("u-support", "eSIM suspended by a rule", "Data use reached 100% on an eSIM with auto-suspend.", "/esim/esims", 60 * 26, true),
-    notify("u-r1", "2 plans are waiting for funds", "Top up your wallet to start them. They're funded oldest first.", "/esim/wallet", 60 * 20),
-    notify("u-r1", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its plan.`, `/esim/esims/${v.id}`, 60 * 5),
+    notify("u-r1", "2 packages are waiting for funds", "Top up your wallet to start them. They're funded oldest first.", "/esim/wallet", 60 * 20),
+    notify("u-r1", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
     notify("u-r1", "Top-up approved", "Your top-up was added to your wallet.", "/esim/wallet", 60 * 24 * 12, true),
-    notify("u-sahan", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its plan.`, `/esim/esims/${v.id}`, 60 * 5),
+    notify("u-sahan", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
   );
   const audit = (actorId: string | null, action: string, entityType: string, entityId: string, summary: string, resellerId: string | null, createdAt: string, changes: DAudit["changes"] = null): DAudit => ({
     id: id("a"),
@@ -1005,7 +1156,7 @@ export function createSeed(now: Date = new Date()): DState {
     changes,
   });
   const nameOf = (rid: string | null) => s.resellers.find((r) => r.id === rid)?.companyName ?? "Direct sales";
-  const planNameOf = (pid: string | null) => s.plans.find((p) => p.id === pid)?.name ?? "all plans";
+  const planNameOf = (pid: string | null) => s.plans.find((p) => p.id === pid)?.name ?? "all package templates";
   const nowIsoSeed = now.toISOString();
   const past = (iso: string) => (iso < nowIsoSeed ? iso : new Date(now.getTime() - 60000).toISOString());
   const entries: DAudit[] = [];
@@ -1017,7 +1168,7 @@ export function createSeed(now: Date = new Date()): DState {
   // sales and added plans
   for (const o of s.orders) {
     const plan = planNameOf(o.planId);
-    entries.push(audit(o.userId, o.type === "new_esim" ? "order.created" : "order.plan_added", "order", o.id, `${o.type === "new_esim" ? "Sold an eSIM" : "Added a plan"}: ${plan} (${nameOf(o.resellerId)})`, o.resellerId, past(o.createdAt)));
+    entries.push(audit(o.userId, o.type === "new_esim" ? "order.created" : "order.plan_added", "order", o.id, `${o.type === "new_esim" ? "Sold an eSIM" : "Assigned a package"}: ${plan} (${nameOf(o.resellerId)})`, o.resellerId, past(o.createdAt)));
   }
   // top-up requests decided
   for (const t of s.topups)

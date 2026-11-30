@@ -54,8 +54,8 @@ export function EsimsClient() {
         { header: "ICCID", value: (e) => e.iccid },
         { header: "Status", value: (e) => esimStatus(e.status, e.suspendedBy).label },
         { header: "Install status", value: (e) => installStatus(e.installStatus, e.installStatusRaw).label },
-        { header: "Current plan", value: (e) => e.plans[0]?.name ?? "" },
-        { header: "Plan state", value: (e) => (e.plans[0] ? PLAN_STATE[e.plans[0].state].label : "") },
+        { header: "Current package", value: (e) => e.plans[0]?.name ?? "" },
+        { header: "Package state", value: (e) => (e.plans[0] ? PLAN_STATE[e.plans[0].state].label : "") },
         { header: "Data used (MB)", value: (e) => Math.round(e.usedBytes / 1048576) },
         { header: "Data limit (MB)", value: (e) => Math.round(e.limitBytes / 1048576) },
         { header: "Expires", value: (e) => e.expiresAt ?? "" },
@@ -73,7 +73,7 @@ export function EsimsClient() {
     <FitPage>
       <PageHeader
         title={isTenant ? "All eSIMs" : "My eSIMs"}
-        description={isTenant ? "Every eSIM: direct sales and every reseller's." : "The eSIMs you've sold, their plans and data use."}
+        description={isTenant ? "Every eSIM: direct sales and every reseller's." : "The eSIMs you've sold, their packages and data use."}
         actions={
           rules.canSell(me) ? (
             <Button asChild>
@@ -99,12 +99,12 @@ export function EsimsClient() {
             <SearchInput value={f.q ?? ""} onChange={(q) => set({ q })} placeholder="Search ICCID or customer" />
             <FilterSelect label="Status" value={f.status ?? null} onChange={(status) => set({ status })} all="Any status" options={STATUS_OPTIONS.map((o) => ({ ...o }))} className="sm:w-40" />
             <FilterSelect label="Install status" value={f.installStatus ?? null} onChange={(installStatus) => set({ installStatus })} all="Any install status" options={INSTALL_OPTIONS.map((s) => ({ value: s, label: s === "unknown" ? "Other" : installStatus(s).label }))} className="sm:w-44" />
-            <FilterSelect label="Plan state" value={f.planState ?? null} onChange={(planState) => set({ planState })} all="Any plan state" options={PLAN_STATE_OPTIONS.map((s) => ({ value: s, label: PLAN_STATE_EXTRA[s] ?? PLAN_STATE[s as PlanState].label }))} className="sm:w-44" />
+            <FilterSelect label="Package state" value={f.planState ?? null} onChange={(planState) => set({ planState })} all="Any package state" options={PLAN_STATE_OPTIONS.map((s) => ({ value: s, label: PLAN_STATE_EXTRA[s] ?? PLAN_STATE[s as PlanState].label }))} className="sm:w-44" />
             <FilterSelect
-              label="Plan"
+              label="Package template"
               value={f.planId ?? null}
               onChange={(planId) => set({ planId })}
-              all="Any plan"
+              all="Any template"
               options={(plans.data ?? []).filter((p) => !p.resellerPlanId).map((p) => ({ value: p.planId, label: p.name }))}
               className="sm:w-40"
             />

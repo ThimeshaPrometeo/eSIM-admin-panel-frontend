@@ -49,11 +49,11 @@ function ExtendForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan; 
         <Button
           disabled={!(Number(days) > 0) || reason.trim().length < 3 || pending}
           onClick={async () => {
-            const r = await run(() => esimsApi.extendPackage(esimId, plan.id, { days: Number(days), reason }), { success: "Plan extended", description: `Now expires ${formatDate(next)}.` });
+            const r = await run(() => esimsApi.extendPackage(esimId, plan.id, { days: Number(days), reason }), { success: "Package extended", description: `Now expires ${formatDate(next)}.` });
             if (r.ok) onDone();
           }}
         >
-          Extend plan
+          Extend package
         </Button>
       </DialogFooter>
     </>
@@ -80,7 +80,7 @@ function AddDataForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan;
     <>
       <DialogHeader>
         <DialogTitle>Add data to {plan.name}</DialogTitle>
-        <DialogDescription>The plan&apos;s hold grows first; if the wallet can&apos;t cover it, nothing changes.</DialogDescription>
+        <DialogDescription>The package&apos;s hold grows first; if the wallet can&apos;t cover it, nothing changes.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`${id}-a`} label="Add" hint={`New total: ${formatPlanData(plan.limitBytes + add)}`}>

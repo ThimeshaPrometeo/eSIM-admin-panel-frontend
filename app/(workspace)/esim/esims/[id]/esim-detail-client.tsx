@@ -115,7 +115,7 @@ export function EsimDetailClient({ id }: { id: string }) {
                   <Button asChild>
                     <Link href={`/esim/sell?esim=${e.id}`}>
                       <Plus strokeWidth={1.75} />
-                      Add plan
+                      Assign package
                     </Link>
                   </Button>
                 ) : null}
@@ -172,9 +172,10 @@ export function EsimDetailClient({ id }: { id: string }) {
                   </span>
                 ) : null}
               </Detail>
+              <Detail label="eSIM sponsor">{e.sponsor}</Detail>
               <Detail label="Sold">{formatDate(e.createdAt)}</Detail>
               <Detail label="Last activity">{e.lastActivityAt ? formatRelative(e.lastActivityAt) : <span className="text-fg-3">No use yet</span>}</Detail>
-              <Detail label="Current plans">{live.length || <span className="text-fg-3">None</span>}</Detail>
+              <Detail label="Current packages">{live.length || <span className="text-fg-3">None</span>}</Detail>
               <Detail label="Expires">{formatDate(e.expiresAt)}</Detail>
             </dl>
   );
@@ -316,7 +317,7 @@ export function EsimDetailClient({ id }: { id: string }) {
       </Link>
     </Button>
   );
-  const card = <EsimCard iccid={e.iccid} planName={main?.name ?? "No plan"} lpa={e.lpa} usedBytes={main?.usedBytes ?? 0} limitBytes={main?.limitBytes ?? 0} statusLabel={esimStatus(e.status, e.suspendedBy).label} />;
+  const card = <EsimCard iccid={e.iccid} planName={main?.name ?? "No package"} lpa={e.lpa} usedBytes={main?.usedBytes ?? 0} limitBytes={main?.limitBytes ?? 0} statusLabel={esimStatus(e.status, e.suspendedBy).label} />;
 
   // Desktop: one screen. The eSIM on the left; plans, usage, install details and activity as tabs on the right.
   if (fit)
@@ -332,7 +333,7 @@ export function EsimDetailClient({ id }: { id: string }) {
         </GlassCard>
         <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 min-w-0 flex-col">
           <TabsList className="self-start">
-            <TabsTrigger value="plans">Plans ({e.plans.length})</TabsTrigger>
+            <TabsTrigger value="plans">Packages ({e.plans.length})</TabsTrigger>
             {usageSection ? <TabsTrigger value="usage">Usage</TabsTrigger> : null}
             <TabsTrigger value="install">Install details</TabsTrigger>
             <TabsTrigger value="activity">Activity</TabsTrigger>
@@ -376,23 +377,23 @@ const SUCCESS = {
   suspend: "eSIM suspended",
   reactivate: "eSIM reactivated",
   eol: "eSIM set to end of life",
-  block: "Plan blocked",
-  unblock: "Plan unblocked",
-  delete: "Plan deleted",
-  cancel: "Plan cancelled",
+  block: "Package blocked",
+  unblock: "Package unblocked",
+  delete: "Package deleted",
+  cancel: "Package cancelled",
 } as const;
 
 function confirmProps(c: Confirm, iccid: string) {
   if (!c) return { title: "", description: "", confirmLabel: "" };
   switch (c.kind) {
     case "suspend":
-      return { title: "Suspend this eSIM?", description: "Data stops at once. Running plans keep their hold; nothing is charged while suspended.", confirmLabel: "Suspend eSIM", destructive: true };
+      return { title: "Suspend this eSIM?", description: "Data stops at once. Running packages keep their hold; nothing is charged while suspended.", confirmLabel: "Suspend eSIM", destructive: true };
     case "reactivate":
-      return { title: "Reactivate this eSIM?", description: "Data works again on its current plans.", confirmLabel: "Reactivate eSIM" };
+      return { title: "Reactivate this eSIM?", description: "Data works again on its current packages.", confirmLabel: "Reactivate eSIM" };
     case "eol":
       return {
         title: "Set end of life?",
-        description: "The eSIM stops for good and its plans end; unused holds are released.",
+        description: "The eSIM stops for good and its packages end; unused holds are released.",
         warning: "Only the supplier can reverse this.",
         confirmLabel: "Set end of life",
         destructive: true,
@@ -400,14 +401,50 @@ function confirmProps(c: Confirm, iccid: string) {
         typeToConfirm: { value: iccid, label: "Type the ICCID to confirm" },
       };
     case "block":
-      return { title: `Block ${c.plan.name}?`, description: "The plan stops using data until an administrator or staff member unblocks it, even if it's funded.", confirmLabel: "Block plan", destructive: true, requireReason: true };
+      return { title: `Block ${c.plan.name}?`, description: "The package stops using data until an administrator or staff member unblocks it, even if it's funded.", confirmLabel: "Block package", destructive: true, requireReason: true };
     case "unblock":
-      return { title: `Unblock ${c.plan.name}?`, description: "It starts again, unless it's still waiting for funds.", confirmLabel: "Unblock plan", requireReason: true };
+      return { title: `Unblock ${c.plan.name}?`, description: "It starts again, unless it's still waiting for funds.", confirmLabel: "Unblock package", requireReason: true };
     case "delete":
-      return { title: `Delete ${c.plan.name}?`, description: "The plan ends now and the unused part of its hold is released.", confirmLabel: "Delete plan", destructive: true, requireReason: true, typeToConfirm: { value: "DELETE", label: "Type DELETE to confirm" } };
+      return { title: `Delete ${c.plan.name}?`, description: "The package ends now and the unused part of its hold is released.", confirmLabel: "Delete package", destructive: true, requireReason: true, typeToConfirm: { value: "DELETE", label: "Type DELETE to confirm" } };
     case "cancel":
-      return { title: `Cancel ${c.plan.name}?`, description: "It's waiting for funds and hasn't started; nothing was charged. Its place in the funding queue is given up.", confirmLabel: "Cancel plan", destructive: true };
+      return { title: `Cancel ${c.plan.name}?`, description: "It's waiting for funds and hasn't started; nothing was charged. Its place in the funding queue is given up.", confirmLabel: "Cancel package", destructive: true };
   }
+}
+
+const PERIOD_UNIT = { daily: "Day", weekly: "Week", monthly: "Month" } as const;
+
+/**
+ * A recurring series: "Month 2 of 7 · next renewal 12 Dec 2026 · 5 renewals left"
+ * (or "renews until stopped"), with a small timeline of the series' packages.
+ */
+function RenewalLine({ r }: { r: NonNullable<EsimPlan["renewal"]> }) {
+  const unit = PERIOD_UNIT[r.period];
+  const left = r.total !== null ? Math.max(0, r.total - r.index) : null;
+  const remaining = r.status !== "running" ? null : left === null ? "renews until stopped" : left === 0 ? "last package" : `${left} renewal${left === 1 ? "" : "s"} left`;
+  const steps = r.total !== null && r.total <= 24 ? r.total : null;
+  return (
+    <span className="flex flex-col gap-1" data-testid="renewal-line">
+      <span className="text-small text-fg-2">
+        {unit} {r.index}
+        {r.total ? ` of ${r.total}` : ""}
+        {r.status === "running" ? (r.nextOn ? ` · next renewal ${formatDate(r.nextOn)}` : " · renews when this package starts") : r.status === "stopped" ? " · future renewals stopped" : r.total && r.index >= r.total ? " · last package" : ""}
+        {remaining && remaining !== "last package" ? ` · ${remaining}` : remaining ? " · last package" : ""}
+      </span>
+      {steps ? (
+        <span className="flex items-center gap-1" role="img" aria-label={`${unit} ${r.index} of ${r.total}`}>
+          {Array.from({ length: steps }, (_, i) => (
+            <span
+              key={i}
+              className={cn(
+                "h-1.5 w-4 rounded-full",
+                i + 1 < r.index ? "bg-fg-3/60" : i + 1 === r.index ? "bg-primary-solid" : r.status === "running" ? "border border-border-strong" : "border border-dashed border-border",
+              )}
+            />
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 function PlansSection({
@@ -429,10 +466,13 @@ function PlansSection({
   onExplain: (p: EsimPlan) => void;
   eol: boolean;
 }) {
+  const { run } = useAction();
+  const renewals = (p: EsimPlan, action: "stop" | "resume") =>
+    run(() => esimsApi.setRenewals(p.renewal!.id, action), { success: action === "stop" ? "Future renewals stopped" : "Renewals resumed" });
   const columns: Column<EsimPlan>[] = [
     {
       id: "plan",
-      header: "Plan",
+      header: "Package",
       cell: (p) => (
         <span className="flex flex-col">
           <span className="flex flex-wrap items-center gap-2">
@@ -443,6 +483,7 @@ function PlansSection({
             {ACTIVATION[p.activation]}
             {p.expiresAt ? ` · ${p.state === "expired" || p.state === "ended" ? "ended" : "expires"} ${formatDate(p.expiresAt)}` : ""}
           </span>
+          {p.renewal ? <RenewalLine r={p.renewal} /> : null}
         </span>
       ),
       hideable: false,
@@ -489,11 +530,13 @@ function PlansSection({
         const waiting = WAITING.includes(p.state);
         const running = isLive(p.state) && !waiting;
         const items: { label: string; icon: typeof Ban; onSelect: () => void; destructive?: boolean }[] = [];
-        if (!eol && waiting && onCancel) items.push({ label: "Cancel plan", icon: Ban, onSelect: () => onCancel(p), destructive: true });
+        if (!eol && waiting && onCancel) items.push({ label: "Cancel package", icon: Ban, onSelect: () => onCancel(p), destructive: true });
         if (!eol && (running || p.state === "expired") && onExtend) items.push({ label: "Extend expiry", icon: CalendarPlus, onSelect: () => onExtend(p) });
         if (!eol && running && onAddData) items.push({ label: "Add data", icon: Plus, onSelect: () => onAddData(p) });
-        if (!eol && (running || p.state === "blocked_by_admin") && onBlock) items.push({ label: p.state === "blocked_by_admin" ? "Unblock plan" : "Block plan", icon: p.state === "blocked_by_admin" ? Unlock : Ban, onSelect: () => onBlock(p) });
-        if (!eol && isLive(p.state) && onDelete) items.push({ label: "Delete plan", icon: Trash2, onSelect: () => onDelete(p), destructive: true });
+        if (!eol && (running || p.state === "blocked_by_admin") && onBlock) items.push({ label: p.state === "blocked_by_admin" ? "Unblock package" : "Block package", icon: p.state === "blocked_by_admin" ? Unlock : Ban, onSelect: () => onBlock(p) });
+        if (!eol && isLive(p.state) && onDelete) items.push({ label: "Delete package", icon: Trash2, onSelect: () => onDelete(p), destructive: true });
+        if (!eol && p.renewal?.canControl && p.renewal.status === "running") items.push({ label: "Stop future renewals", icon: PauseCircle, onSelect: () => renewals(p, "stop") });
+        if (!eol && p.renewal?.canControl && p.renewal.status === "stopped") items.push({ label: "Resume renewals", icon: PlayCircle, onSelect: () => renewals(p, "resume") });
         if (toNumber(p.hold.used) > 0) items.unshift({ label: "How was this charged?", icon: Receipt, onSelect: () => onExplain(p) });
         if (!items.length) return null;
         return (
@@ -522,10 +565,10 @@ function PlansSection({
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-section font-semibold">Plans on this eSIM</h2>
-        <p className="text-small text-fg-2">An eSIM can carry many plans. Each holds its maximum cost from the wallet; usage is charged from the hold.</p>
+        <h2 className="text-section font-semibold">Packages on this eSIM</h2>
+        <p className="text-small text-fg-2">An eSIM can carry many packages. Each holds its maximum cost from the wallet; usage is charged from the hold.</p>
       </div>
-      <DataTable rows={plans} columns={columns} rowKey={(p) => p.id} pageSize={10} caption="Plans on this eSIM" empty={{ title: "No plans", description: "Add a plan to start using data." }} />
+      <DataTable rows={plans} columns={columns} rowKey={(p) => p.id} pageSize={10} caption="Packages on this eSIM" empty={{ title: "No packages", description: "Assign a package to start using data." }} />
     </section>
   );
 }
@@ -618,7 +661,7 @@ function ActivitySection({ id }: { id: string }) {
     credentials_viewed: "var(--neutral)",
   };
   return (
-    <SectionCard title="Activity" description="Orders, plan changes, status and install changes, PIN and PUK views.">
+    <SectionCard title="Activity" description="Orders, package changes, status and install changes, PIN and PUK views.">
       {!data ? (
         <Skeleton className="h-40" />
       ) : !data.length ? (

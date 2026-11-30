@@ -33,7 +33,7 @@ export function WalletsClient() {
     { id: "balance", header: "Balance", align: "right", cell: (w) => formatMoney(w.balance), sortValue: (w) => toNumber(w.balance) },
     { id: "held", header: "Held", align: "right", cell: (w) => formatMoney(w.reserved), sortValue: (w) => toNumber(w.reserved) },
     { id: "outstanding", header: "Outstanding", align: "right", cell: (w) => (toNumber(w.outstanding) > 0 ? <span className="font-medium text-danger">{formatMoney(w.outstanding)}</span> : <span className="text-fg-3">—</span>), sortValue: (w) => toNumber(w.outstanding) },
-    { id: "waiting", header: "Waiting plans", align: "right", cell: (w) => (w.waitingPlans ? `${w.waitingPlans} · ${formatMoney(w.waitingAmount)}` : <span className="text-fg-3">—</span>), sortValue: (w) => w.waitingPlans },
+    { id: "waiting", header: "Waiting packages", align: "right", cell: (w) => (w.waitingPlans ? `${w.waitingPlans} · ${formatMoney(w.waitingAmount)}` : <span className="text-fg-3">—</span>), sortValue: (w) => w.waitingPlans },
   ];
   return (
     <FitPage>

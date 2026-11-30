@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 
 const pct = (n: number) => `${n.toLocaleString("en-GB", { maximumFractionDigits: 1 })}%`;
 type By = "byReseller" | "byCountry" | "byNetwork" | "byPlan";
-const BY_LABEL: Record<By, string> = { byReseller: "Reseller", byCountry: "Country", byNetwork: "Network", byPlan: "Plan" };
+const BY_LABEL: Record<By, string> = { byReseller: "Reseller", byCountry: "Country", byNetwork: "Network", byPlan: "Package template" };
 
 /** Profit and costs (spec 8.23, 8.32): admin full, staff view. */
 export function ProfitClient() {

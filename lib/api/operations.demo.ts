@@ -4,6 +4,7 @@
  * lines in lib/demo/rating, so the usage report agrees with wallets,
  * statements and the profit report.
  */
+import { SPONSOR_IDS } from "@/lib/platform/sponsors";
 import { ApiError } from "./errors";
 import { NETWORK_BY_ID } from "@/lib/demo/catalogue";
 import type { DAlert, DAlertRule, DState } from "@/lib/demo/model";
@@ -123,7 +124,7 @@ function supplierJobs(s: DState): SupplierJob[] {
       nextRunAt: catalogue.next,
       durationMs: 8400,
       result: "ok",
-      message: `${s.plans.length} plans and their networks checked; no changes.`,
+      message: `${s.plans.length} package templates and their networks checked; no changes.`,
       manual: true,
     },
     {
@@ -145,7 +146,7 @@ function supplierJobs(s: DState): SupplierJob[] {
       nextRunAt: meter.next,
       durationMs: 4100,
       result: "ok",
-      message: `Usage read for ${metered} running plans.`,
+      message: `Usage read for ${metered} running packages.`,
       manual: false,
     },
     {
@@ -169,7 +170,7 @@ function supplierJobs(s: DState): SupplierJob[] {
       nextRunAt: funding.next,
       durationMs: 900,
       result: "ok",
-      message: waiting ? `${waiting} plan${waiting === 1 ? "" : "s"} still waiting for funds.` : "No plans waiting for funds.",
+      message: waiting ? `${waiting} package${waiting === 1 ? "" : "s"} still waiting for funds.` : "No packages waiting for funds.",
       manual: false,
     },
     {
@@ -307,10 +308,11 @@ export const demoOperations = {
       }
       return {
         free: s.settings.freeStock,
+        bySponsor: SPONSOR_IDS.map((sp) => ({ sponsor: sp, free: s.settings.freeStockBySponsor?.[sp] ?? 0, assigned: s.esims.filter((e) => e.sponsor === sp).length })),
         assigned: s.esims.length,
         threshold: s.settings.lowStockThreshold,
         series,
-        deliveries: s.stockDeliveries.map((d) => ({ date: d.date, count: d.count, reference: d.reference })).sort((a, b) => b.date.localeCompare(a.date)),
+        deliveries: s.stockDeliveries.map((d) => ({ date: d.date, count: d.count, reference: d.reference, sponsor: d.sponsor ?? "SP05" })).sort((a, b) => b.date.localeCompare(a.date)),
         sold30d: createdOn.filter((x) => x > addDays(today, -30)).length,
       };
     }),

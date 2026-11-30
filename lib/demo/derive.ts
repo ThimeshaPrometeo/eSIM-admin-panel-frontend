@@ -74,6 +74,24 @@ export function usedBytes(s: DState, p: DPackage) {
   return u ? Math.round(u.mb.reduce((a, b) => a + b, 0) * 1048576) : 0;
 }
 
+/** A package's recurring series ("Month 2 of 6", next renewal); `canControl` is set by the caller's rights. */
+export function renewalView(s: DState, p: DPackage): EsimPlan["renewal"] {
+  const r = p.renewalId ? s.renewals.find((x) => x.id === p.renewalId) : undefined;
+  if (!r) return null;
+  const plan = s.plans.find((x) => x.id === r.planId);
+  const newest = p.renewalIndex === r.created;
+  return {
+    id: r.id,
+    index: p.renewalIndex ?? 1,
+    total: r.total,
+    period: plan?.recurring?.period ?? "monthly",
+    // only the newest package of the series carries its status and next date
+    status: newest ? r.status : "finished",
+    nextOn: newest ? r.nextOn : null,
+    canControl: false,
+  };
+}
+
 export function esimPlanView(s: DState, p: DPackage): EsimPlan {
   const h = s.holds.find((x) => x.id === p.holdId)!;
   return {
@@ -81,6 +99,7 @@ export function esimPlanView(s: DState, p: DPackage): EsimPlan {
     orderId: p.orderId,
     planId: p.planId,
     name: p.name,
+    renewal: renewalView(s, p),
     state: planState(s, p, h),
     activation: p.activation,
     activationDate: p.activationDate,
@@ -106,6 +125,7 @@ export function esimView(s: DState, e: DEsim): Esim {
   return {
     id: e.id,
     iccid: e.iccid,
+    sponsor: e.sponsor,
     status: e.status,
     suspendedBy: e.suspendedBy,
     installStatus: e.installStatus,
