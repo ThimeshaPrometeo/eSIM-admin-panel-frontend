@@ -15,11 +15,11 @@ beforeEach(() => {
 });
 
 describe("demo templates (seed v21)", () => {
-  it("Italy: supplier ID 1262510, 30 GB, 31 days, monthly x 7, priority 1, destination list Italy, hold €99.23", async () => {
+  it("Italy: supplier ID 1262510, 30 GB, 31 days, monthly x 7, priority 1, destination list Italy, no reserve", async () => {
     const it = (await demoCatalogue.listPlans({ q: "Italy" })).find((p) => p.name === "Italy")!;
     expect(it).toMatchObject({ ocsId: "1262510", dataBytes: 30 * 1073741824, validityDays: 31, priority: 1, destinationList: "Italy", status: "available", recurring: { period: "monthly", every: 1, renewals: 7, carryOver: false } });
-    // 30 GB × TIM Italy's €0.002584/MB × 1.25 (default markup)
-    expect(it.defaultHold).toBe("99.23");
+    expect("defaultHold" in it).toBe(false);
+    expect("holdOverride" in it).toBe(false);
   });
 
   it("one Draft and one Retired; neither is offered to resellers, the Retired one keeps its packages", async () => {
@@ -104,9 +104,9 @@ describe("location zones", () => {
     expect((await demoCatalogue.listZoneRows({ sponsor: "SP06" })).map((z) => z.name)).toEqual(["Orange"]);
   });
 
-  it("the Italy zone page: TIM sets the default hold; prices for retail or a reseller", async () => {
+  it("the Italy zone page: networks with prices for retail or a reseller (no reserve card)", async () => {
     const z = await demoCatalogue.getZone(ITALY);
-    expect(z.holdSetter).toMatchObject({ operator: "TIM Italy", costPerMb: 0.002584 });
+    expect("holdSetter" in z).toBe(false);
     expect(z.networks.map((n) => n.tadigs[0])).toEqual(["ITAFM", "ITAWI", "ITAOM", "ITASI"]);
     expect(z.spreadWarning).toBe(true);
     expect(z.templates.map((t) => t.name).sort()).toEqual(["Italy", "Italy 2 months", "Italy 5 months", "Italy 50GB"].sort());
@@ -125,9 +125,9 @@ describe("location zones", () => {
 
     const preview = await demoCatalogue.previewMoveTemplates(z.id);
     const it = preview.templates.find((t) => t.name === "Italy")!;
-    // the hold falls from TIM's price to Vodafone's: 30 GB × 0.000762 × 1.25
-    expect(it.before.hold).toBe("99.23");
-    expect(it.after.hold).toBe((Math.round(30 * 1024 * 0.000762 * 1.25 * 100) / 100).toFixed(2));
+    // the dearest price falls from TIM's to Vodafone's
+    expect(it.before.perGb!.max).toBeCloseTo(0.002584 * 1024, 6);
+    expect(it.after.perGb!.max).toBeCloseTo(0.000762 * 1024, 6);
     await demoCatalogue.moveTemplates(z.id, preview.templates.map((t) => t.id));
     const rows = await demoCatalogue.listZoneRows({});
     expect(rows.find((x) => x.id === ITALY)!.inUse).toBe(false);

@@ -26,6 +26,7 @@ import { formatMoney, formatPerGb } from "@/lib/platform/money";
 import { SPONSORS, type SponsorId } from "@/lib/platform/sponsors";
 import type { ZoneRow } from "@/lib/platform/types";
 import { filterBuilderNetworks, validateZone, zoneSummary, type BuilderFilters, type ZoneNetworkRow } from "@/lib/platform/zone-builder";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils";
  * zone would be. Saving creates the zone; then templates can move to it.
  */
 export function ZoneBuilderClient() {
+  const { t } = useI18n();
   const { me, rules } = usePermission();
   const canEdit = rules.canEditPlans(me);
   const params = useSearchParams();
@@ -52,14 +54,14 @@ export function ZoneBuilderClient() {
         description="You can look at every zone and its networks."
         action={
           <Button asChild variant="secondary">
-            <Link href="/esim/zones">Back to location zones</Link>
+            <Link href="/esim/zones">{t("Back to location zones")}</Link>
           </Button>
         }
       />
     );
   if (from && !fromZone.data)
     return fromZone.error ? (
-      <EmptyState illustration="globe" title="Zone not found" description="The zone to build a new version of doesn't exist." action={<Button asChild variant="secondary"><Link href="/esim/zones">Back to location zones</Link></Button>} />
+      <EmptyState illustration="globe" title="Zone not found" description="The zone to build a new version of doesn't exist." action={<Button asChild variant="secondary"><Link href="/esim/zones">{t("Back to location zones")}</Link></Button>} />
     ) : (
       <div className="flex flex-col gap-3">
         <Skeleton className="h-10 w-72" />
@@ -97,6 +99,7 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
   const [built, setBuilt] = useState<ZoneRow | null>(null);
   const [moving, setMoving] = useState(false);
   const { run, pending } = useAction();
+  const { t, country, locale } = useI18n();
 
   const nets = useMemo(() => data.data?.networks ?? [], [data.data]);
   const byId = useMemo(() => new Map(nets.map((n) => [n.id, n])), [nets]);
@@ -124,7 +127,7 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
   const save = async () => {
     setTried(true);
     if (Object.keys(errors).length) return;
-    const r = await run(() => catalogueApi.buildZone({ name, sponsor, networkIds: [...selected], fromZoneId: from?.id ?? null }), { success: (z) => `Zone ${z.name} built` });
+    const r = await run(() => catalogueApi.buildZone({ name, sponsor, networkIds: [...selected], fromZoneId: from?.id ?? null }), { success: (z) => t("Zone {name} built", { name: z.name }) });
     if (r.ok) {
       setBuilt(r.result);
       setMoving(true);
@@ -134,21 +137,28 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
   if (built)
     return (
       <FitPage>
-        <PageHeader title={`${built.name} is built`} description={`${built.countryCount} countries · ${built.networkCount} networks · ${built.sponsor}. New packages use it once templates move to it.`} />
+        <PageHeader
+          title={t("{name} is built", { name: built.name })}
+          description={t("{countries} · {networks} · {sponsor}. New packages use it once templates move to it.", {
+            countries: t("{n} countries", { n: built.countryCount }),
+            networks: t("{n} networks", { n: built.networkCount }),
+            sponsor: built.sponsor,
+          })}
+        />
         <GlassCard className="flex max-w-2xl flex-col gap-4" data-testid="zone-built">
           <p className="flex items-center gap-2 text-body">
-            <Check className="size-4 text-accent" strokeWidth={2} /> Supplier zone ID <span className="font-mono">{built.supplierZoneId}</span>
+            <Check className="size-4 text-accent" strokeWidth={2} /> {t("Supplier zone ID")} <span className="font-mono">{built.supplierZoneId}</span>
           </p>
           <p className="text-body text-fg-2">
-            {from ? `Move the templates on ${from.name} to it. ${from.name} shows as Unused once no template uses it.` : "Move templates of the same sponsor to it from their zones."}
+            {from ? t("Move the templates on {name} to it. {name} shows as Unused once no template uses it.", { name: from.name }) : t("Move templates of the same sponsor to it from their zones.")}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setMoving(true)}>
               <MoveRight strokeWidth={1.75} />
-              Move templates to this zone
+              {t("Move templates to this zone")}
             </Button>
             <Button asChild variant="secondary">
-              <Link href={`/esim/zones/${built.id}`}>Open the zone</Link>
+              <Link href={`/esim/zones/${built.id}`}>{t("Open the zone")}</Link>
             </Button>
           </div>
         </GlassCard>
@@ -161,21 +171,26 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
         <Link href={from ? `/esim/zones/${from.id}` : "/esim/zones"}>
           <ArrowLeft strokeWidth={1.5} />
-          {from ? from.name : "Location zones"}
+          {from ? from.name : t("Location zones")}
         </Link>
       </Button>
       <PageHeader
-        title={from ? `Build a new version of ${from.name}` : "Build a zone"}
+        title={from ? t("Build a new version of {name}", { name: from.name }) : "Build a zone"}
         description={
           from
             ? startMax !== null
-              ? `Starts with ${from.name}'s networks up to €${startMax.toFixed(2)}/GB (${from.dropped} more expensive network${from.dropped === 1 ? "" : "s"} left out), so the reserve per package is lower. Zones aren't changed in place: this builds a new zone, then you can move templates to it.`
-              : `Starts with ${from.name}'s networks. Zones aren't changed in place: this builds a new zone, then you can move templates to it.`
-            : "Choose countries and networks with their supplier prices in view. The most expensive network you include sets the reserve per package."
+              ? t(
+                  from.dropped === 1
+                    ? "Starts with {name}'s networks up to {max}/GB ({n} more expensive network left out), so data on this zone costs less at its dearest. Zones aren't changed in place: this builds a new zone, then you can move templates to it."
+                    : "Starts with {name}'s networks up to {max}/GB ({n} more expensive networks left out), so data on this zone costs less at its dearest. Zones aren't changed in place: this builds a new zone, then you can move templates to it.",
+                  { name: from.name, max: formatMoney(startMax), n: from.dropped },
+                )
+              : t("Starts with {name}'s networks. Zones aren't changed in place: this builds a new zone, then you can move templates to it.", { name: from.name })
+            : "Choose countries and networks with their supplier prices in view. Usage is charged per MB at the network used, so dear networks make credit run out faster."
         }
       />
       <div className={cn("grid gap-4 lg:grid-cols-[1fr_340px]", fit && "min-h-0 flex-1")}>
-        <section className={cn("glass-card flex flex-col !p-0", fit && "min-h-0")} aria-label="Networks to choose from">
+        <section className={cn("glass-card flex flex-col !p-0", fit && "min-h-0")} aria-label={t("Networks to choose from")}>
           <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
             <FilterSelect
               label="Sponsor"
@@ -185,22 +200,22 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
                 setSponsor(v);
                 setSelected(new Set());
               }}
-              options={SPONSORS.map((s) => ({ value: s.id, label: `${s.id}${s.demoPrices ? " (demo prices)" : ""}`, disabled: !!from && s.id !== from.sponsor }))}
+              options={SPONSORS.map((s) => ({ value: s.id, label: `${s.id}${s.demoPrices ? ` ${t("(demo prices)")}` : ""}`, disabled: !!from && s.id !== from.sponsor }))}
               className="sm:w-44"
             />
             <SearchInput value={filters.q ?? ""} onChange={(q) => setFilters((f) => ({ ...f, q }))} placeholder="Country or operator" className="sm:w-56" />
             <FilterSelect label="Technology" value={filters.tech ?? null} onChange={(tech) => setFilters((f) => ({ ...f, tech }))} all="Any technology" options={[{ value: "4g", label: "4G" }, { value: "5g", label: "5G" }]} className="sm:w-40" />
             <label className="flex items-center gap-1.5 text-small text-fg-2">
-              Exclude above €
+              {t("Exclude above €")}
               <Input
                 aria-label="Exclude networks above this price per GB"
                 inputMode="decimal"
                 value={maxText}
                 onChange={(e) => {
-                  const t = e.target.value.replace(/[^\d.,]/g, "");
-                  setMaxText(t);
-                  const v = Number(t.replace(",", "."));
-                  setFilters((f) => ({ ...f, maxPerGb: t && v > 0 ? v : null }));
+                  const text = e.target.value.replace(/[^\d.,]/g, "");
+                  setMaxText(text);
+                  const v = Number(text.replace(",", "."));
+                  setFilters((f) => ({ ...f, maxPerGb: text && v > 0 ? v : null }));
                 }}
                 placeholder="—"
                 className="h-8 w-16"
@@ -208,16 +223,19 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
               /GB
             </label>
             <label className="flex items-center gap-2 text-small font-medium text-fg-2">
-              <Switch checked={!!filters.excludeUnpriced} onCheckedChange={(on) => setFilters((f) => ({ ...f, excludeUnpriced: on }))} aria-label="Exclude networks without price" />
-              Exclude without price
+              <Switch checked={!!filters.excludeUnpriced} onCheckedChange={(on) => setFilters((f) => ({ ...f, excludeUnpriced: on }))} aria-label={t("Exclude networks without price")} />
+              {t("Exclude without price")}
             </label>
             <label className="flex items-center gap-2 text-small font-medium text-fg-2">
-              <Switch checked={onlySelected} onCheckedChange={setOnlySelected} aria-label="Show only chosen networks" />
-              Only chosen
+              <Switch checked={onlySelected} onCheckedChange={setOnlySelected} aria-label={t("Show only chosen networks")} />
+              {t("Only chosen")}
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-small text-fg-3">
-            {shown.length} network{shown.length === 1 ? "" : "s"} in {groups.length} countr{groups.length === 1 ? "y" : "ies"} shown
+            {t("{networks} in {countries} shown", {
+              networks: t(shown.length === 1 ? "{n} network" : "{n} networks", { n: shown.length }),
+              countries: t(groups.length === 1 ? "{n} country" : "{n} countries", { n: groups.length }),
+            })}
             <Button variant="ghost" size="sm" className="ml-auto" disabled={!shown.length} onClick={() => set(shown.map((n) => n.id), true)}>
               Choose all shown
             </Button>
@@ -235,14 +253,14 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
             ) : !groups.length ? (
               <EmptyState illustration="signal" title="No networks match" description="Loosen the filters to see more networks." />
             ) : (
-              <table className="w-full min-w-[640px] text-body" aria-label="Countries and networks">
+              <table className="w-full min-w-[640px] text-body" aria-label={t("Countries and networks")}>
                 <thead className="sticky top-0 z-10 bg-[var(--surface-1)] text-left text-small text-fg-3 backdrop-blur">
                   <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
                     <th className="w-8" />
-                    <th>Country / operator</th>
+                    <th>{t("Country / operator")}</th>
                     <th>TADIG</th>
-                    <th>Technology</th>
-                    <th className="text-right">Supplier €/GB</th>
+                    <th>{t("Technology")}</th>
+                    <th className="text-right">{t("Supplier €/GB")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -256,7 +274,7 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
                       <Fragment key={g.iso2}>
                         <tr className="border-t border-border bg-surface-2/40 [&>td]:px-3 [&>td]:py-1.5" data-country={g.iso2}>
                           <td>
-                            <Checkbox checked={state} onCheckedChange={(c) => set(ids, c === true)} aria-label={`Choose all networks in ${g.country}`} />
+                            <Checkbox checked={state} onCheckedChange={(c) => set(ids, c === true)} aria-label={t("Choose all networks in {country}", { country: country(g.iso2, g.country) })} />
                           </td>
                           <td colSpan={3}>
                             <button
@@ -266,27 +284,26 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
                               className="flex items-center gap-2 font-medium focus-visible:outline-2 focus-visible:outline-primary"
                             >
                               <ChevronRight className={cn("size-4 transition-transform", isOpen && "rotate-90")} strokeWidth={1.75} />
-                              {countryFlag(g.iso2)} {g.country}
+                              {countryFlag(g.iso2)} {country(g.iso2, g.country)}
                               <span className="font-normal text-fg-3">
-                                · {n ? `${n} of ` : ""}
-                                {ids.length} network{ids.length === 1 ? "" : "s"}
+                                · {n ? t("{n} of {total} networks", { n, total: ids.length }) : t(ids.length === 1 ? "{n} network" : "{n} networks", { n: ids.length })}
                               </span>
                             </button>
                           </td>
-                          <td className="text-right tabular text-fg-2">{priced.length ? `${formatPerGb(Math.min(...priced))}${priced.length > 1 ? `–${formatPerGb(Math.max(...priced))}` : ""}` : "No price"}</td>
+                          <td className="text-right tabular text-fg-2">{priced.length ? `${formatPerGb(Math.min(...priced))}${priced.length > 1 ? `–${formatPerGb(Math.max(...priced))}` : ""}` : t("No price")}</td>
                         </tr>
                         {isOpen
                           ? g.nets.map((x) => (
                               <tr key={x.id} className="border-t border-border/50 [&>td]:px-3 [&>td]:py-1.5" data-network={x.operator}>
                                 <td className="pl-6">
-                                  <Checkbox checked={selected.has(x.id)} onCheckedChange={(c) => set([x.id], c === true)} aria-label={`Choose ${x.operator} (${x.country})`} />
+                                  <Checkbox checked={selected.has(x.id)} onCheckedChange={(c) => set([x.id], c === true)} aria-label={t("Choose {operator} ({country})", { operator: x.operator, country: country(x.iso2, x.country) })} />
                                 </td>
                                 <td className="pl-10">{x.operator}</td>
                                 <td className="font-mono text-small">{x.tadigs.join(", ")}</td>
                                 <td>
                                   <NetworkBadges lte={x.lte} fiveG={x.nr} volte={x.volte} />
                                 </td>
-                                <td className="text-right tabular">{x.costPerMb === null ? <span className="text-warning">No price</span> : formatPerGb(x.costPerMb)}</td>
+                                <td className="text-right tabular">{x.costPerMb === null ? <span className="text-warning">{t("No price")}</span> : formatPerGb(x.costPerMb)}</td>
                               </tr>
                             ))
                           : null}
@@ -304,60 +321,60 @@ function Builder({ from, startMax }: { from: From; startMax: number | null }) {
             <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Italy no TIM" aria-invalid={tried && !!errors.name} />
           </Field>
           <div>
-            <h2 className="text-small font-medium text-fg-2">This zone</h2>
+            <h2 className="text-small font-medium text-fg-2">{t("This zone")}</h2>
             <dl className="mt-2 grid grid-cols-3 gap-2">
               <div>
-                <dt className="text-small text-fg-3">Countries</dt>
+                <dt className="text-small text-fg-3">{t("Countries")}</dt>
                 <dd className="text-section font-semibold tabular" data-testid="summary-countries">
                   {summary.countries}
                 </dd>
               </div>
               <div>
-                <dt className="text-small text-fg-3">Networks</dt>
+                <dt className="text-small text-fg-3">{t("Networks")}</dt>
                 <dd className="text-section font-semibold tabular" data-testid="summary-networks">
                   {summary.networks}
                 </dd>
               </div>
               <div>
-                <dt className="text-small text-fg-3">No price</dt>
+                <dt className="text-small text-fg-3">{t("No price")}</dt>
                 <dd className={cn("text-section font-semibold tabular", summary.unpriced ? "text-warning" : undefined)}>{summary.unpriced}</dd>
               </div>
             </dl>
             {tried && errors.networks ? <p className="mt-1 text-small text-danger">{errors.networks}</p> : null}
           </div>
           <div>
-            <h3 className="text-small font-medium text-fg-2">Supplier price per GB</h3>
+            <h3 className="text-small font-medium text-fg-2">{t("Supplier price per GB")}</h3>
             {summary.stats ? (
               <p className="mt-1 text-body tabular" data-testid="summary-range">
-                {formatPerGb(summary.stats.min / 1024)}–{formatPerGb(summary.stats.max / 1024)} <span className="text-fg-3">· median {formatPerGb(summary.stats.median / 1024)}</span>
+                {formatPerGb(summary.stats.min / 1024)}–{formatPerGb(summary.stats.max / 1024)} <span className="text-fg-3">· {t("median {price}", { price: formatPerGb(summary.stats.median / 1024) })}</span>
               </p>
             ) : (
-              <p className="mt-1 text-body text-fg-3">Choose priced networks to see the range.</p>
+              <p className="mt-1 text-body text-fg-3">{t("Choose priced networks to see the range.")}</p>
             )}
             {summary.stats && summary.stats.spread > 3 ? (
               <p className="mt-1 flex items-start gap-1.5 text-small text-fg-2">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" strokeWidth={1.75} />
-                The most expensive network costs {summary.stats.spread.toFixed(1)} times the cheapest; the reserve per package follows the most expensive one.
+                {t("The most expensive network costs {n} times the cheapest; data used there costs that much more.", { n: summary.stats.spread.toLocaleString(locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}
               </p>
             ) : null}
           </div>
           <div>
             <h3 className="flex items-center gap-2 text-small font-medium text-fg-2">
-              Reserve for a
+              {t("Typical cost of a")}
               <Input aria-label="Sample data amount in GB" inputMode="decimal" value={sampleGb} onChange={(e) => setSampleGb(e.target.value.replace(/[^\d.,]/g, ""))} className="h-7 w-14" />
-              GB package
+              {t("GB package")}
             </h3>
-            <p className="mt-1 text-section font-semibold tabular" data-testid="summary-hold">
-              {summary.sampleHold === null ? "—" : formatMoney(summary.sampleHold)}
+            <p className="mt-1 text-section font-semibold tabular" data-testid="summary-typical">
+              {summary.sampleTypical === null ? "—" : formatMoney(summary.sampleTypical)}
             </p>
-            <p className="text-small text-fg-3">Taken from a reseller&apos;s wallet at the default markup ({data.data?.defaultMarkupPercent ?? 25}%), enough for the most expensive network.</p>
+            <p className="text-small text-fg-3">{t("What a reseller pays at the default markup ({n}%) on the median network, from their credit.", { n: data.data?.defaultMarkupPercent ?? 25 })}</p>
           </div>
-          {summary.unpriced ? <p className="text-small text-fg-3">Usage on networks without a price goes to the admin review list and is never charged at €0.</p> : null}
+          {summary.unpriced ? <p className="text-small text-fg-3">{t("Usage on networks without a price goes to the admin review list and is never charged at €0.")}</p> : null}
           <div className="mt-auto flex flex-col gap-2 border-t border-border pt-3">
             <Button disabled={pending || !data.data} onClick={save}>
-              {from ? "Build the new version" : "Build zone"}
+              {t(from ? "Build the new version" : "Build zone")}
             </Button>
-            <p className="text-small text-fg-3">Zones can&apos;t be renamed or deleted here (only in the supplier portal). Templates move to it in the next step.</p>
+            <p className="text-small text-fg-3">{t("Zones can't be renamed or deleted here (only in the supplier portal). Templates move to it in the next step.")}</p>
           </div>
         </GlassCard>
       </div>

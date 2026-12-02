@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useReducedMotion } from "../motion/use-reduced-motion";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,6 +77,7 @@ export function ChartFrame({
   children: (draw: { animate: boolean; duration: number }) => ReactNode;
   className?: string;
 }) {
+  const { t } = useI18n();
   const { ref, inView, animate, duration } = useDrawOnce();
   const fill = useContext(ChartFillContext);
   return (
@@ -107,7 +109,7 @@ export function ChartFrame({
         {loading ? (
           <Skeleton className="h-full w-full rounded-control" />
         ) : empty ? (
-          <EmptyState illustration="signal" title="No data in this period" description="Try a longer period or another filter." />
+          <EmptyState illustration="signal" title={t("No data in this period")} description={t("Try a longer period or another filter.")} />
         ) : inView ? (
           children({ animate, duration })
         ) : null}

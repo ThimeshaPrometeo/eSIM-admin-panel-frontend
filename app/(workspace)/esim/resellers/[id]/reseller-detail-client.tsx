@@ -20,7 +20,10 @@ import { GlassCard } from "@/components/platform/glass-card";
 import { EmptyState, StatBlock } from "@/components/platform/primitives";
 import { EditResellerForm, MarkupForm, WalletCreditForm } from "@/components/platform/reseller-dialogs";
 import { StatusChip } from "@/components/platform/status-chip";
-import { HoldsTable, ledgerColumns } from "@/components/platform/wallet-tables";
+import { ledgerColumns } from "@/components/platform/wallet-tables";
+import { CreditBanner } from "@/components/platform/credit-banner";
+import { CREDIT_STATUS } from "@/lib/platform/status";
+import { creditTone, daysLeftText } from "@/lib/platform/credit";
 import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
@@ -32,13 +35,14 @@ import { peopleApi } from "@/lib/api/people";
 import { walletsApi } from "@/lib/api/wallets";
 import type { ChargeQuery } from "@/lib/api/finance";
 import { ChargeBreakdownSheet } from "@/components/platform/charge-breakdown";
-import { formatAxisDate, formatDate, formatDateTime, formatRelative } from "@/lib/platform/dates";
+import { formatAxisDate, formatDate, formatDateTime } from "@/lib/platform/dates";
+import { useI18n } from "@/lib/i18n";
 import { formatMoney, toNumber } from "@/lib/platform/money";
 import { enabledCount, RESELLER_MATRIX } from "@/lib/platform/permission-matrix";
 import { periodFor } from "@/lib/platform/period";
 import { RESELLER_STATUS, USER_STATUS } from "@/lib/platform/status-labels";
 import type { Assistant, AuditEntry, Customer, Discount, InvoiceSummary, MarkupChange, Reseller } from "@/lib/platform/types";
-import { InvoiceSheet } from "@/components/platform/invoice-view";
+import { InvoiceSheet, invoiceTitle } from "@/components/platform/invoice-view";
 import { financeApi } from "@/lib/api/finance";
 import { PricingSimulator } from "@/components/platform/pricing-simulator";
 import { toUnit } from "@/lib/platform/units";
@@ -48,6 +52,7 @@ type Dialogs = "edit" | "markup" | "wallet" | "discount" | "status" | null;
 /** Reseller detail (spec 8.15). */
 export function ResellerDetailClient({ id }: { id: string }) {
   const { me, rules } = usePermission();
+  const { t } = useI18n();
   const { data: r, error } = useResource(() => peopleApi.getReseller(id), [id]);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [tab, setTab] = useState("overview");
@@ -61,7 +66,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
         description={errorMessage(error)}
         action={
           <Button asChild variant="secondary">
-            <Link href="/esim/resellers">Back to resellers</Link>
+            <Link href="/esim/resellers">{t("Back to resellers")}</Link>
           </Button>
         }
       />
@@ -73,7 +78,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
         <Link href="/esim/resellers">
           <ArrowLeft strokeWidth={1.5} />
-          Resellers
+          {t("Resellers")}
         </Link>
       </Button>
 
@@ -125,30 +130,24 @@ export function ResellerDetailClient({ id }: { id: string }) {
             </div>
           </div>
           <dl className="mt-6 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-6">
-            <Detail label="Available">
-              <span className="text-section font-semibold tabular">{formatMoney(r.wallet.available)}</span>
+            <Detail label="Credit">
+              <span className={`text-section font-semibold tabular ${creditTone(r.wallet.creditStatus)}`}>{formatMoney(r.wallet.credit)}</span>
+              <span className="block text-small text-fg-3">{daysLeftText(r.wallet.daysLeft, r.wallet.creditStatus)}</span>
             </Detail>
-            <Detail label="Held for running packages">
-              <span className="tabular">{formatMoney(r.wallet.reserved)}</span>
+            <Detail label="Credit status">
+              <StatusChip status={CREDIT_STATUS[r.wallet.creditStatus]} />
             </Detail>
             <Detail label="Outstanding">
-              <span className={toNumber(r.wallet.outstanding) > 0 ? "font-medium text-danger tabular" : "text-fg-3"}>{toNumber(r.wallet.outstanding) > 0 ? formatMoney(r.wallet.outstanding) : "None"}</span>
-            </Detail>
-            <Detail label="Waiting for funds">
-              {r.wallet.waitingPlans ? `${r.wallet.waitingPlans} package${r.wallet.waitingPlans > 1 ? "s" : ""} · ${formatMoney(r.wallet.waitingAmount)}` : <span className="text-fg-3">None</span>}
+              <span className={toNumber(r.wallet.outstanding) > 0 ? "font-medium text-danger tabular" : "text-fg-3"}>{toNumber(r.wallet.outstanding) > 0 ? formatMoney(r.wallet.outstanding) : t("None")}</span>
             </Detail>
             {r.markupPercent !== null ? (
               <Detail label={rules.canChangeMarkup(me) ? "Markup" : "Markup (read only)"}>
                 <span className="tabular">{r.markupPercent}%</span>
               </Detail>
             ) : null}
-            <Detail label="Discount">{r.discountPercent ? `${r.discountPercent}% on all package templates` : <span className="text-fg-3">None</span>}</Detail>
+            <Detail label="Discount">{r.discountPercent ? t("{n}% on all package templates", { n: r.discountPercent }) : <span className="text-fg-3">{t("None")}</span>}</Detail>
           </dl>
-          {toNumber(r.wallet.outstanding) > 0 ? (
-            <p className="mt-5 rounded-control border border-[color-mix(in_oklab,var(--danger)_40%,transparent)] bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-4 py-3 text-body">
-              Usage of {formatMoney(r.wallet.outstanding)} wasn&apos;t covered by the wallet. New packages are refused until a top-up pays it.
-            </p>
-          ) : null}
+          <CreditBanner className="mt-5" status={r.wallet.creditStatus} credit={r.wallet.credit} daysLeft={r.wallet.daysLeft} outstanding={r.wallet.outstanding} topupHref="/esim/topup-requests" />
         </GlassCard>
       )}
 
@@ -191,7 +190,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
           <ConfirmDialog
             open={dialog === "status"}
             onOpenChange={(o) => !o && setDialog(null)}
-            title={r.status === "active" ? `Suspend ${r.companyName}?` : `Reactivate ${r.companyName}?`}
+            title={t(r.status === "active" ? "Suspend {name}?" : "Reactivate {name}?", { name: r.companyName })}
             description={
               r.status === "active"
                 ? "The whole team loses access at once and nothing can be sold. Their eSIMs keep working; running packages keep being charged."
@@ -202,7 +201,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
             requireReason
             onConfirm={async ({ reason }) => {
               const next = r.status === "active" ? "suspended" : "active";
-              const res = await run(() => peopleApi.setResellerStatus(r.id, { status: next, reason: reason ?? "" }), { success: next === "suspended" ? "Reseller suspended" : "Reseller reactivated" });
+              const res = await run(() => peopleApi.setResellerStatus(r.id, { status: next, reason: reason ?? "" }), { success: t(next === "suspended" ? "Reseller suspended" : "Reseller reactivated") });
               if (res.ok) setDialog(null);
             }}
           />
@@ -214,6 +213,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
 }
 
 function OverviewTab({ reseller }: { reseller: Reseller }) {
+  const { t, locale } = useI18n();
   const period = useMemo(() => periodFor("30d"), []);
   const { data } = useResource(() => dashboardApi.getDashboard(period, { resellerId: reseller.id }), [reseller.id]);
   const usage = usageSeries((data?.usage ?? []).map((u) => ({ label: formatAxisDate(u.bucket), value: Math.round(toUnit(u.finalBytes + u.estimatedBytes, "GB") * 100) / 100, estimated: u.estimatedBytes > 0 })));
@@ -222,10 +222,10 @@ function OverviewTab({ reseller }: { reseller: Reseller }) {
       <GlassCard className="grid grid-cols-2 gap-6 sm:grid-cols-4">
         <StatBlock label="eSIMs" value={reseller.esimCount} />
         <StatBlock label="Active eSIMs" value={data?.stats.activeEsims ?? 0} loading={!data} />
-        <StatBlock label="Data used, 30 days" value={data ? toUnit(data.stats.dataUsedBytes, "GB") : 0} format={(n) => (n === 0 ? "0 GB" : `${n.toFixed(1)} GB`)} loading={!data} />
+        <StatBlock label="Data used, 30 days" value={data ? toUnit(data.stats.dataUsedBytes, "GB") : 0} format={(n) => (n === 0 ? "0 GB" : `${n.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`)} loading={!data} />
         <StatBlock label="Customers" value={reseller.customerCount} />
       </GlassCard>
-      <UsageAreaChart data={usage} unit="GB" title="Data usage, last 30 days" description="GB per day; the dashed part is estimated until the nightly report" />
+      <UsageAreaChart data={usage} unit="GB" title={t("Data usage, last 30 days")} description={t("GB per day; the dashed part is estimated until the nightly report")} />
     </div>
   );
 }
@@ -262,23 +262,19 @@ function CustomersTab({ id }: { id: string }) {
 
 function WalletTab({ reseller }: { reseller: Reseller }) {
   const walletId = reseller.wallet.walletId;
-  const holds = useResource(() => walletsApi.listWalletHolds(walletId, "live"), [walletId]);
   const ledger = useResource(() => walletsApi.listTransactions({ walletId, pageSize: 100 }), [walletId]);
   const [explain, setExplain] = useState<ChargeQuery | null>(null);
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-6">
       <section>
-        <h2 className="mb-3 text-section font-semibold">Holds</h2>
-        <HoldsTable rows={holds.data} loading={holds.loading} empty="No running or waiting packages" />
-      </section>
-      <section>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-section font-semibold">Ledger</h2>
+          <h2 className="text-section font-semibold">{t("Transactions")}</h2>
           <Button asChild variant="link" size="sm">
-            <Link href={`/esim/wallets/${walletId}`}>Open the wallet</Link>
+            <Link href={`/esim/wallets/${walletId}`}>{t("Open the wallet")}</Link>
           </Button>
         </div>
-        <DataTable rows={ledger.data?.data} loading={ledger.loading} columns={ledgerColumns({ wallet: false, onExplain: (l) => setExplain({ walletId: l.walletId, date: l.reference.slice(3) }) })} rowKey={(l) => l.id} pageSize={10} caption="Ledger" empty={{ title: "No transactions", description: "Top-ups and usage charges appear here." }} />
+        <DataTable rows={ledger.data?.data} loading={ledger.loading} columns={ledgerColumns({ wallet: false, onExplain: (l) => setExplain({ walletId: l.walletId, date: l.reference.slice(3, 13) }) })} rowKey={(l) => l.id} pageSize={10} caption="Transactions" empty={{ title: "No transactions", description: "Top-ups and usage charges appear here." }} />
       </section>
       <ChargeBreakdownSheet query={explain} onOpenChange={(o) => !o && setExplain(null)} />
     </div>
@@ -288,9 +284,10 @@ function WalletTab({ reseller }: { reseller: Reseller }) {
 /** How this reseller's prices are made: the simulator fixed to them, and their markup history. */
 function PricingTab({ reseller }: { reseller: Reseller }) {
   const history = useResource(() => financeApi.listMarkupHistory(reseller.id), [reseller.id]);
+  const { t } = useI18n();
   const cols: Column<MarkupChange>[] = [
     { id: "when", header: "Changed", cell: (m) => <span className="text-fg-2">{formatDate(m.changedAt)}</span>, sortValue: (m) => m.changedAt, hideable: false },
-    { id: "change", header: "Markup", cell: (m) => (m.previousPercent === null ? `${m.markupPercent}% (starting)` : <span className="font-medium">{m.previousPercent}% → {m.markupPercent}%</span>) },
+    { id: "change", header: "Markup", cell: (m) => (m.previousPercent === null ? t("{n}% (starting)", { n: m.markupPercent }) : <span className="font-medium">{m.previousPercent}% → {m.markupPercent}%</span>) },
     { id: "from", header: "Effective from", cell: (m) => formatDateTime(m.effectiveAt), sortValue: (m) => m.effectiveAt },
     { id: "who", header: "By", cell: (m) => m.changedBy },
     { id: "reason", header: "Reason", cell: (m) => <span className="text-fg-2">{m.reason}</span>, className: "whitespace-normal min-w-48" },
@@ -299,8 +296,8 @@ function PricingTab({ reseller }: { reseller: Reseller }) {
     <div className="flex flex-col gap-6">
       <PricingSimulator resellerId={reseller.id} />
       <section>
-        <h2 className="mb-1 text-section font-semibold">Markup history</h2>
-        <p className="mb-3 text-small text-fg-2">A change applies to usage rated from then on; charges already made keep the markup of their day.</p>
+        <h2 className="mb-1 text-section font-semibold">{t("Markup history")}</h2>
+        <p className="mb-3 text-small text-fg-2">{t("A change applies to usage rated from then on; charges already made keep the markup of their day.")}</p>
         <DataTable rows={history.data} loading={history.loading} columns={cols} rowKey={(m) => m.id} defaultSort={{ id: "when", desc: true }} caption="Markup history" />
       </section>
     </div>
@@ -310,8 +307,9 @@ function PricingTab({ reseller }: { reseller: Reseller }) {
 function DiscountsTab({ id, onAdd }: { id: string; onAdd?: () => void }) {
   const { data, loading } = useResource(() => catalogueApi.listDiscounts(), ["discounts"]);
   const rows = (data ?? []).filter((d) => d.resellerId === id);
+  const { t, name } = useI18n();
   const columns: Column<Discount>[] = [
-    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? "All package templates", hideable: false },
+    { id: "plan", header: "Applies to", cell: (d) => (d.planName ? name(d.planName) : t("All package templates")), hideable: false },
     { id: "pct", header: "Discount", align: "right", cell: (d) => `${d.percent}%` },
     { id: "since", header: "Since", cell: (d) => formatDate(d.createdAt) },
   ];
@@ -337,11 +335,12 @@ function DiscountsTab({ id, onAdd }: { id: string; onAdd?: () => void }) {
 
 function AssistantsTab({ id }: { id: string }) {
   const { data, loading } = useResource(() => peopleApi.listAssistants({ resellerId: id }), [id]);
+  const { t, relative } = useI18n();
   const columns: Column<Assistant>[] = [
     { id: "name", header: "Name", cell: (a) => <span className="flex flex-col"><span className="font-medium">{a.fullName}</span><span className="text-small text-fg-3">{a.username}</span></span>, sortValue: (a) => a.fullName, hideable: false },
     { id: "status", header: "Status", cell: (a) => <StatusChip status={USER_STATUS[a.status]} /> },
-    { id: "areas", header: "Access", cell: (a) => { const c = enabledCount(a.grants, RESELLER_MATRIX); return `${c.enabled} of ${c.total} areas`; } },
-    { id: "last", header: "Last sign-in", cell: (a) => <span className="text-fg-2">{a.lastSignInAt ? formatRelative(a.lastSignInAt) : "Never"}</span> },
+    { id: "areas", header: "Access", cell: (a) => { const c = enabledCount(a.grants, RESELLER_MATRIX); return t("{enabled} of {total} areas", { enabled: c.enabled, total: c.total }); } },
+    { id: "last", header: "Last sign-in", cell: (a) => <span className="text-fg-2">{a.lastSignInAt ? relative(a.lastSignInAt, new Date()) : t("Never")}</span> },
   ];
   return <DataTable rows={data} loading={loading} columns={columns} rowKey={(a) => a.id} caption="Assistants" empty={{ title: "No assistants", description: "The reseller adds assistants from their Team page." }} />;
 }
@@ -350,9 +349,10 @@ function AssistantsTab({ id }: { id: string }) {
 function DocumentsTab({ reseller }: { reseller: Reseller }) {
   const { data, loading } = useResource(() => financeApi.listInvoices({ resellerId: reseller.id }), [reseller.id]);
   const [open, setOpen] = useState<InvoiceSummary | null>(null);
+  const { t, name, locale } = useI18n();
   const columns: Column<InvoiceSummary>[] = [
     { id: "number", header: "Number", cell: (d) => <span className="font-mono text-small">{d.number}</span>, sortValue: (d) => d.number, hideable: false },
-    { id: "title", header: "Document", cell: (d) => d.title, sortValue: (d) => d.title },
+    { id: "title", header: "Document", cell: (d) => invoiceTitle(d, t, name, locale), sortValue: (d) => d.title },
     { id: "amount", header: "Amount", align: "right", cell: (d) => formatMoney(d.amount), sortValue: (d) => toNumber(d.amount) },
     { id: "issued", header: "Issued", cell: (d) => formatDate(d.issuedAt), sortValue: (d) => d.issuedAt },
   ];
@@ -366,7 +366,7 @@ function DocumentsTab({ reseller }: { reseller: Reseller }) {
         onRowClick={setOpen}
         defaultSort={{ id: "issued", desc: true }}
         caption="Documents"
-        toolbar={<p className="text-small text-fg-3">Open a document to see its lines; every PDF carries a “Downloaded by” watermark, and downloads are audit-logged.</p>}
+        toolbar={<p className="text-small text-fg-3">{t("Open a document to see its lines; every PDF carries a “Downloaded by” watermark, and downloads are audit-logged.")}</p>}
         empty={{ title: "No documents yet", description: "Statements are issued monthly; receipts when a top-up is approved." }}
       />
       <InvoiceSheet doc={open} onOpenChange={(o) => !o && setOpen(null)} />
@@ -376,8 +376,9 @@ function DocumentsTab({ reseller }: { reseller: Reseller }) {
 
 function AuditTab({ id }: { id: string }) {
   const { data, loading } = useResource(() => peopleApi.listResellerAudit(id), [id]);
+  const { relative } = useI18n();
   const columns: Column<AuditEntry>[] = [
-    { id: "at", header: "When", cell: (a) => <span className="text-fg-2" title={formatDateTime(a.createdAt)}>{formatRelative(a.createdAt)}</span>, sortValue: (a) => a.createdAt, hideable: false },
+    { id: "at", header: "When", cell: (a) => <span className="text-fg-2" title={formatDateTime(a.createdAt)}>{relative(a.createdAt, new Date())}</span>, sortValue: (a) => a.createdAt, hideable: false },
     { id: "who", header: "Who", cell: (a) => a.actor, sortValue: (a) => a.actor },
     { id: "what", header: "What", cell: (a) => a.summary },
     { id: "action", header: "Action", cell: (a) => <span className="font-mono text-small text-fg-3">{a.action}</span>, defaultHidden: true },

@@ -7,6 +7,8 @@
  * supplier's Reseller field is our supplier reseller account (filled by the
  * backend); the Destination list is not used.
  */
+import { numberLocale } from "@/lib/i18n/store";
+import { tr } from "@/lib/i18n/translate";
 import type { SponsorId } from "./sponsors";
 
 /** 1 GB as the supplier counts it: 1,073,741,824 bytes. */
@@ -47,27 +49,39 @@ export type Recurring = {
   carryOver: boolean;
 };
 
-const PERIOD_WORD: Record<RecurringPeriod, [string, string, string]> = {
-  daily: ["daily", "day", "Daily"],
-  weekly: ["weekly", "week", "Weekly"],
-  monthly: ["monthly", "month", "Monthly"],
+/* Whole phrases per period, so each can be translated (lib/i18n). */
+const PERIOD_TITLE: Record<RecurringPeriod, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
+const EVERY_N: Record<RecurringPeriod, string> = { daily: "Every {n} days", weekly: "Every {n} weeks", monthly: "Every {n} months" };
+const RENEWS: Record<RecurringPeriod, [string, string]> = {
+  daily: ["Renews daily", "Renews every {n} days"],
+  weekly: ["Renews weekly", "Renews every {n} weeks"],
+  monthly: ["Renews monthly", "Renews every {n} months"],
+};
+const RENEWS_LOWER: Record<RecurringPeriod, [string, string]> = {
+  daily: ["renews daily", "renews every {n} days"],
+  weekly: ["renews weekly", "renews every {n} weeks"],
+  monthly: ["renews monthly", "renews every {n} months"],
+};
+const A_PERIOD: Record<RecurringPeriod, [string, string]> = {
+  daily: ["{gb} a day until stopped", "{gb} every {n} days until stopped"],
+  weekly: ["{gb} a week until stopped", "{gb} every {n} weeks until stopped"],
+  monthly: ["{gb} a month until stopped", "{gb} every {n} months until stopped"],
 };
 
 /** List column: "Monthly x 6", "Monthly, until stopped", "Every 2 weeks x 4"; "-" if not recurring. */
 export function recurringShort(r: Recurring | null): string {
   if (!r) return "-";
-  const [, unit, title] = PERIOD_WORD[r.period];
-  const head = r.every === 1 ? title : `Every ${r.every} ${unit}s`;
-  return r.renewals === null ? `${head}, until stopped` : `${head} x ${r.renewals}`;
+  const head = r.every === 1 ? tr(PERIOD_TITLE[r.period]) : tr(EVERY_N[r.period], { n: r.every });
+  return r.renewals === null ? tr("{head}, until stopped", { head }) : `${head} x ${r.renewals}`;
 }
 
 /** "Renews monthly, 6 times; unused data is carried over." */
 export function recurringSummary(r: Recurring | null): string {
-  if (!r) return "Doesn't renew: one package.";
-  const [adverb, unit] = PERIOD_WORD[r.period];
-  const how = r.every === 1 ? `Renews ${adverb}` : `Renews every ${r.every} ${unit}s`;
-  const times = r.renewals === null ? "until stopped" : `${r.renewals} time${r.renewals === 1 ? "" : "s"}`;
-  return `${how}, ${times}; unused data is ${r.carryOver ? "carried over" : "not carried over"}.`;
+  if (!r) return tr("Doesn't renew: one package.");
+  const [one, many] = RENEWS[r.period];
+  const how = r.every === 1 ? tr(one) : tr(many, { n: r.every });
+  const times = r.renewals === null ? tr("until stopped") : tr(r.renewals === 1 ? "{n} time" : "{n} times", { n: r.renewals });
+  return tr(r.carryOver ? "{how}, {times}; unused data is carried over." : "{how}, {times}; unused data is not carried over.", { how, times });
 }
 
 /** Days between packages of a series (a month counted as the template's validity, at least 28 days). */
@@ -81,18 +95,17 @@ export function periodDays(r: Recurring, validityDays: number): number {
  * "30 GB a month until stopped". One-off: "30 GB, one package".
  */
 export function totalCommitment(r: Recurring | null, dataBytes: number, validityDays: number): string {
-  const gb = (b: number) => `${Number((b / GB_BYTES).toFixed(2)).toLocaleString("en-GB")} GB`;
-  if (!r) return `${gb(dataBytes)}, one package`;
-  const [, unit] = PERIOD_WORD[r.period];
-  if (r.renewals === null) return `${gb(dataBytes)} ${r.every === 1 ? `a ${unit}` : `every ${r.every} ${unit}s`} until stopped`;
+  const gb = (b: number) => `${Number((b / GB_BYTES).toFixed(2)).toLocaleString(numberLocale())} GB`;
+  if (!r) return tr("{gb}, one package", { gb: gb(dataBytes) });
+  if (r.renewals === null) return tr(A_PERIOD[r.period][r.every === 1 ? 0 : 1], { gb: gb(dataBytes), n: r.every });
   const days = periodDays(r, validityDays) * r.renewals;
   const span = r.period === "monthly" ? r.every * r.renewals : r.period === "weekly" ? r.every * r.renewals : days;
-  const spanUnit = r.period === "monthly" ? "month" : r.period === "weekly" ? "week" : "day";
-  return `${r.renewals} x ${gb(dataBytes)} = ${gb(dataBytes * r.renewals)} over about ${span} ${spanUnit}${span === 1 ? "" : "s"}`;
+  const spanKey = r.period === "monthly" ? ["{n} month", "{n} months"] : r.period === "weekly" ? ["{n} week", "{n} weeks"] : ["{n} day", "{n} days"];
+  return tr("{n} x {gb} = {total} over about {span}", { n: r.renewals, gb: gb(dataBytes), total: gb(dataBytes * r.renewals), span: tr(spanKey[span === 1 ? 0 : 1]!, { n: span }) });
 }
 
-/** One package of a simulated series: its number, start date (YYYY-MM-DD) and hold. */
-export type SimulatedPackage = { index: number; startsOn: string; hold: number; label: string };
+/** One package of a simulated series: its number, start date (YYYY-MM-DD) and expected cost. */
+export type SimulatedPackage = { index: number; startsOn: string; expectedCost: number; label: string };
 
 function addDaysIso(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -102,27 +115,27 @@ function addDaysIso(date: string, days: number): string {
 
 /**
  * "Simulate": from a start date, each package of the series with its date and
- * hold (each renewal takes a new hold of the same amount). Until stopped shows
+ * expected cost (usage is charged per MB from the credit). Until stopped shows
  * the first `limit` packages.
  */
-export function simulateSeries(r: Recurring | null, validityDays: number, startsOn: string, hold: number, limit = 12): SimulatedPackage[] {
+export function simulateSeries(r: Recurring | null, validityDays: number, startsOn: string, expectedCost: number, limit = 12): SimulatedPackage[] {
   const n = r ? Math.min(r.renewals ?? limit, limit) : 1;
   const step = r ? periodDays(r, validityDays) : validityDays;
-  const unit = !r ? "Package" : r.period === "daily" ? "Day" : r.period === "weekly" ? "Week" : "Month";
+  const unit = !r || r.period === "monthly" ? "Month" : r.period === "daily" ? "Day" : "Week";
   return Array.from({ length: n }, (_, i) => ({
     index: i + 1,
     startsOn: addDaysIso(startsOn, i * step),
-    hold,
-    label: r ? `${unit} ${i + 1}${r.renewals ? ` of ${r.renewals}` : ""}` : "One package",
+    expectedCost,
+    label: r ? (r.renewals ? tr(`${unit} {i} of {n}`, { i: i + 1, n: r.renewals }) : tr(`${unit} {i}`, { i: i + 1 })) : tr("One package"),
   }));
 }
 
 /** "6 x 5 GB, renews monthly" (the total commitment shown when assigning a package). */
 export function commitment(r: Recurring | null, dataLabel: string): string {
-  if (!r) return `${dataLabel}, one package`;
-  const [adverb, unit] = PERIOD_WORD[r.period];
-  const how = r.every === 1 ? `renews ${adverb}` : `renews every ${r.every} ${unit}s`;
-  return r.renewals === null ? `${dataLabel}, ${how} until stopped` : `${r.renewals} x ${dataLabel}, ${how}`;
+  if (!r) return tr("{gb}, one package", { gb: dataLabel });
+  const [one, many] = RENEWS_LOWER[r.period];
+  const how = r.every === 1 ? tr(one) : tr(many, { n: r.every });
+  return r.renewals === null ? tr("{data}, {how} until stopped", { data: dataLabel, how }) : `${r.renewals} x ${dataLabel}, ${how}`;
 }
 
 // ------------------------------------------------------------- lifecycle
@@ -139,16 +152,16 @@ export const TEMPLATE_STATUS_LABEL: Record<TemplateStatus, string> = { draft: "D
 
 /** What a status change does, or why it isn't allowed. `packages`: packages ever assigned from the template. */
 export function statusChange(from: TemplateStatus, to: TemplateStatus, packages: number): { allowed: true; effect: string } | { allowed: false; reason: string } {
-  if (from === to) return { allowed: false, reason: `It's already ${TEMPLATE_STATUS_LABEL[to]}.` };
+  if (from === to) return { allowed: false, reason: tr("It's already {status}.", { status: tr(TEMPLATE_STATUS_LABEL[to]) }) };
   if (to === "available")
-    return { allowed: true, effect: from === "draft" ? "Resellers allowed to sell it can assign packages from it at once." : "It's offered again: resellers allowed to sell it can assign new packages." };
+    return { allowed: true, effect: tr(from === "draft" ? "Resellers allowed to sell it can assign packages from it at once." : "It's offered again: resellers allowed to sell it can assign new packages.") };
   if (to === "retired") {
-    if (from === "draft") return { allowed: false, reason: "A draft was never sold: keep it as a draft or make it available." };
-    return { allowed: true, effect: "No new sales and hidden from resellers. Packages already assigned keep working, and their renewals continue." };
+    if (from === "draft") return { allowed: false, reason: tr("A draft was never sold: keep it as a draft or make it available.") };
+    return { allowed: true, effect: tr("No new sales and hidden from resellers. Packages already assigned keep working, and their renewals continue.") };
   }
   // back to draft
-  if (packages > 0) return { allowed: false, reason: "Packages were already assigned from it, so it can't go back to Draft. Retire it instead." };
-  return { allowed: true, effect: "Not sellable while you prepare it; resellers no longer see it." };
+  if (packages > 0) return { allowed: false, reason: tr("Packages were already assigned from it, so it can't go back to Draft. Retire it instead.") };
+  return { allowed: true, effect: tr("Not sellable while you prepare it; resellers no longer see it.") };
 }
 
 /** Templates a reseller may see and assign. */
@@ -178,8 +191,6 @@ export type TemplateFormValues = {
   /** Empty = until stopped (monthly only). */
   renewals: string;
   carryOver: boolean;
-  holdOverrideOn: boolean;
-  holdOverride: string;
   /** Our lifecycle at creation: prepare it as a Draft, or make it Available at once. */
   status: Exclude<TemplateStatus, "retired">;
   /** "all" or the reseller ids allowed to assign it. */
@@ -203,8 +214,6 @@ export const EMPTY_TEMPLATE: TemplateFormValues = {
   every: "1",
   renewals: "",
   carryOver: false,
-  holdOverrideOn: false,
-  holdOverride: "",
   status: "available",
   resellers: "all",
 };
@@ -235,7 +244,6 @@ export type TemplateInput = {
   dataBytes: number;
   throttling: Throttling | null;
   recurring: Recurring | null;
-  holdOverride: number | null;
   status: TemplateStatus;
   allowedResellerIds: string[] | null;
 };
@@ -262,65 +270,61 @@ export function stepOf(field: string): TemplateStep {
 export function validateTemplate(f: TemplateFormValues, zones: readonly { id: string; sponsor: SponsorId }[]): TemplateErrors {
   const e: TemplateErrors = {};
   // 1. General info
-  if (!f.name.trim()) e.name = "Enter a template name.";
-  else if (f.name.trim().length > 64) e.name = "Keep the name to 64 characters.";
-  if (!f.sponsor) e.sponsor = "Choose the eSIM sponsor.";
-  if (!f.zoneId) e.zoneId = "Choose a location zone.";
-  else if (f.sponsor && zones.find((z) => z.id === f.zoneId)?.sponsor !== f.sponsor) e.zoneId = `This zone doesn't belong to ${f.sponsor}.`;
+  if (!f.name.trim()) e.name = tr("Enter a template name.");
+  else if (f.name.trim().length > 64) e.name = tr("Keep the name to 64 characters.");
+  if (!f.sponsor) e.sponsor = tr("Choose the eSIM sponsor.");
+  if (!f.zoneId) e.zoneId = tr("Choose a location zone.");
+  else if (f.sponsor && zones.find((z) => z.id === f.zoneId)?.sponsor !== f.sponsor) e.zoneId = tr("This zone doesn't belong to {sponsor}.", { sponsor: f.sponsor });
   const cost = num(f.costEur);
-  if (cost !== null && (!Number.isFinite(cost) || cost < 0)) e.costEur = "Enter an amount of €0 or more, or leave it empty.";
+  if (cost !== null && (!Number.isFinite(cost) || cost < 0)) e.costEur = tr("Enter an amount of €0 or more, or leave it empty.");
   const prio = num(f.priority);
-  if (prio === null) e.priority = "Enter a priority (1 is the default).";
-  else if (!isInt(prio) || prio < 1 || prio > 99) e.priority = "Enter a whole number from 1 to 99.";
+  if (prio === null) e.priority = tr("Enter a priority (1 is the default).");
+  else if (!isInt(prio) || prio < 1 || prio > 99) e.priority = tr("Enter a whole number from 1 to 99.");
 
   // 2. Traffic
   const days = num(f.validityDays);
-  if (days === null) e.validityDays = "Enter how many days the package is valid.";
-  else if (!isInt(days) || days < 1 || days > 3650) e.validityDays = "Enter whole days, 1 to 3650.";
+  if (days === null) e.validityDays = tr("Enter how many days the package is valid.");
+  else if (!isInt(days) || days < 1 || days > 3650) e.validityDays = tr("Enter whole days, 1 to 3650.");
   const gb = num(f.dataGb);
-  if (gb === null) e.dataGb = "Enter the data in GB.";
-  else if (!Number.isFinite(gb) || gb <= 0) e.dataGb = "Enter more than 0 GB.";
-  else if (gb > 1000) e.dataGb = "Enter at most 1000 GB.";
+  if (gb === null) e.dataGb = tr("Enter the data in GB.");
+  else if (!Number.isFinite(gb) || gb <= 0) e.dataGb = tr("Enter more than 0 GB.");
+  else if (gb > 1000) e.dataGb = tr("Enter at most 1000 GB.");
 
   // 3. Throttling: up to 4 rising thresholds, each a % with its limit
   if (f.throttlingOn) {
     const rows = f.thresholds.slice(0, MAX_THRESHOLDS);
-    if (f.thresholds.length > MAX_THRESHOLDS) e.thresholds = `At most ${MAX_THRESHOLDS} thresholds.`;
-    if (!rows.some((r) => r.percent.trim() || r.kbps)) e["thresholds.0.percent"] = "Add at least one threshold.";
+    if (f.thresholds.length > MAX_THRESHOLDS) e.thresholds = tr("At most {n} thresholds.", { n: MAX_THRESHOLDS });
+    if (!rows.some((r) => r.percent.trim() || r.kbps)) e["thresholds.0.percent"] = tr("Add at least one threshold.");
     let last = 0;
     rows.forEach((r, i) => {
       const hasP = r.percent.trim() !== "";
       const hasL = r.kbps !== "";
       if (!hasP && !hasL) return;
-      if (hasP && !hasL) e[`thresholds.${i}.kbps`] = "Choose the speed limit for this %.";
-      if (!hasP && hasL) e[`thresholds.${i}.percent`] = "Enter the % of data used for this limit.";
-      if (hasL && !SPEED_LIMITS_KBPS.includes(Number(r.kbps) as (typeof SPEED_LIMITS_KBPS)[number])) e[`thresholds.${i}.kbps`] = "Choose one of the offered limits.";
+      if (hasP && !hasL) e[`thresholds.${i}.kbps`] = tr("Choose the speed limit for this %.");
+      if (!hasP && hasL) e[`thresholds.${i}.percent`] = tr("Enter the % of data used for this limit.");
+      if (hasL && !SPEED_LIMITS_KBPS.includes(Number(r.kbps) as (typeof SPEED_LIMITS_KBPS)[number])) e[`thresholds.${i}.kbps`] = tr("Choose one of the offered limits.");
       if (hasP) {
         const p = num(r.percent);
-        if (!isInt(p) || p < 1 || p > 100) e[`thresholds.${i}.percent`] = "Enter a whole % from 1 to 100.";
-        else if (p <= last) e[`thresholds.${i}.percent`] = "Thresholds must rise: enter a higher % than the one above.";
+        if (!isInt(p) || p < 1 || p > 100) e[`thresholds.${i}.percent`] = tr("Enter a whole % from 1 to 100.");
+        else if (p <= last) e[`thresholds.${i}.percent`] = tr("Thresholds must rise: enter a higher % than the one above.");
         else last = p;
       }
     });
-    if (!f.onFail) e.onFail = "Choose what happens if the speed limit can't be applied.";
+    if (!f.onFail) e.onFail = tr("Choose what happens if the speed limit can't be applied.");
   }
 
   // 4. Recurring
   if (f.recurringOn) {
     const every = num(f.every);
-    if (!isInt(every) || every < 1 || every > 365) e.every = "Enter a whole number of periods, 1 or more.";
+    if (!isInt(every) || every < 1 || every > 365) e.every = tr("Enter a whole number of periods, 1 or more.");
     const n = num(f.renewals);
     if (n === null) {
-      if (f.period !== "monthly") e.renewals = "Enter the number of renewals (renewing until stopped is only for monthly).";
-    } else if (!isInt(n) || n < 1 || n > 120) e.renewals = "Enter a whole number from 1 to 120, or leave it empty for monthly.";
+      if (f.period !== "monthly") e.renewals = tr("Enter the number of renewals (renewing until stopped is only for monthly).");
+    } else if (!isInt(n) || n < 1 || n > 120) e.renewals = tr("Enter a whole number from 1 to 120, or leave it empty for monthly.");
   }
 
   // 5. Review (ours)
-  if (f.holdOverrideOn) {
-    const h = num(f.holdOverride);
-    if (h === null || !Number.isFinite(h) || h <= 0) e.holdOverride = "Enter a hold above €0, or turn the override off.";
-  }
-  if (f.resellers !== "all" && f.resellers.length === 0) e.resellers = "Choose at least one reseller, or allow all.";
+  if (f.resellers !== "all" && f.resellers.length === 0) e.resellers = tr("Choose at least one reseller, or allow all.");
   return e;
 }
 
@@ -341,7 +345,6 @@ export function toTemplateInput(f: TemplateFormValues): TemplateInput {
     dataBytes: gbToBytes(Number(f.dataGb.replace(",", "."))),
     throttling: f.throttlingOn ? { thresholds, onFail: f.onFail as Throttling["onFail"] } : null,
     recurring: f.recurringOn ? { period: f.period, every: Number(f.every), renewals: num(f.renewals), carryOver: f.carryOver } : null,
-    holdOverride: f.holdOverrideOn ? Number(f.holdOverride) : null,
     status: f.status,
     allowedResellerIds: f.resellers === "all" ? null : [...f.resellers],
   };
@@ -367,8 +370,6 @@ export function fromTemplate(t: TemplateInput): TemplateFormValues {
     every: String(t.recurring?.every ?? 1),
     renewals: t.recurring?.renewals == null ? "" : String(t.recurring.renewals),
     carryOver: t.recurring?.carryOver ?? false,
-    holdOverrideOn: t.holdOverride !== null,
-    holdOverride: t.holdOverride === null ? "" : String(t.holdOverride),
     status: t.status === "draft" ? "draft" : "available",
     resellers: t.allowedResellerIds ?? "all",
   };
@@ -377,7 +378,7 @@ export function fromTemplate(t: TemplateInput): TemplateFormValues {
 /** Who a change reaches: live packages, eSIMs with a running series, and their resellers. */
 export type TemplateReach = { activePackages: number; runningSeries: number; resellers: number };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const esimCount = (n: number) => tr(n === 1 ? "{n} eSIM" : "{n} eSIMs", { n });
 
 /**
  * What saving a change does, shown before saving (the supplier's rules, OCS):
@@ -390,14 +391,23 @@ export function changeImpact(before: TemplateInput, after: TemplateInput, reach:
   const same = (k: keyof TemplateInput) => JSON.stringify(before[k] ?? null) === JSON.stringify(after[k] ?? null);
   const newOnly = (["name", "zoneId", "costEur", "priority", "validityDays", "dataBytes", "throttling"] as const).filter((k) => !same(k));
   const recurringEdited = !!before.recurring && !!after.recurring && !same("recurring");
-  if (newOnly.length || recurringEdited || (!before.recurring && after.recurring)) out.push("Applies to new packages only. Packages already assigned keep what they have.");
+  if (newOnly.length || recurringEdited || (!before.recurring && after.recurring)) out.push(tr("Applies to new packages only. Packages already assigned keep what they have."));
   if (!same("hotspot"))
-    out.push(reach.activePackages ? `Hotspot change applies to ${plural(reach.activePackages, "active package")} at their next charging cycle.` : "Hotspot change applies to new packages (no active packages now).");
+    out.push(
+      reach.activePackages
+        ? tr(reach.activePackages === 1 ? "Hotspot change applies to {n} active package at their next charging cycle." : "Hotspot change applies to {n} active packages at their next charging cycle.", { n: reach.activePackages })
+        : tr("Hotspot change applies to new packages (no active packages now)."),
+    );
   if (before.recurring && !after.recurring)
-    out.push(reach.runningSeries ? `Turning recurring off stops future renewals for ${plural(reach.runningSeries, "eSIM")}${reach.resellers ? ` across ${plural(reach.resellers, "reseller")}` : ""}.` : "Turning recurring off: no eSIM is renewing now.");
-  if (!same("zoneId")) out.push("The price range and the default hold follow the new zone for new packages (see backend question BB-41 for packages already sold).");
-  if (!same("holdOverride")) out.push("The new hold applies to new packages and renewals; running holds keep their amount.");
-  if (!same("allowedResellerIds")) out.push("Resellers no longer allowed can't assign new packages; packages they already sold keep working.");
+    out.push(
+      reach.runningSeries
+        ? reach.resellers
+          ? tr("Turning recurring off stops future renewals for {esims} across {resellers}.", { esims: esimCount(reach.runningSeries), resellers: tr(reach.resellers === 1 ? "{n} reseller" : "{n} resellers", { n: reach.resellers }) })
+          : tr("Turning recurring off stops future renewals for {esims}.", { esims: esimCount(reach.runningSeries) })
+        : tr("Turning recurring off: no eSIM is renewing now."),
+    );
+  if (!same("zoneId")) out.push(tr("The price range follows the new zone for new packages (see backend question BB-41 for packages already sold)."));
+  if (!same("allowedResellerIds")) out.push(tr("Resellers no longer allowed can't assign new packages; packages they already sold keep working."));
   return out;
 }
 
@@ -407,9 +417,9 @@ export function changeImpact(before: TemplateInput, after: TemplateInput, reach:
  */
 export function editWarnings(before: TemplateInput, after: TemplateInput): string[] {
   const w: string[] = [];
-  if (before.hotspot !== after.hotspot) w.push("Hotspot changes apply to all existing packages at the next charging cycle.");
+  if (before.hotspot !== after.hotspot) w.push(tr("Hotspot changes apply to all existing packages at the next charging cycle."));
   if (before.recurring && after.recurring && (before.recurring.period !== after.recurring.period || before.recurring.every !== after.recurring.every || before.recurring.renewals !== after.recurring.renewals))
-    w.push("Changing the recurring frequency or the number of renewals only affects new packages.");
-  if (before.recurring && !after.recurring) w.push("Turning recurring off stops future renewals for everyone on this template.");
+    w.push(tr("Changing the recurring frequency or the number of renewals only affects new packages."));
+  if (before.recurring && !after.recurring) w.push(tr("Turning recurring off stops future renewals for everyone on this template."));
   return w;
 }

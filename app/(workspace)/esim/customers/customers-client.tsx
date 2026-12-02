@@ -14,12 +14,14 @@ import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { peopleApi } from "@/lib/api/people";
 import { formatDate } from "@/lib/platform/dates";
+import { useI18n } from "@/lib/i18n";
 import type { Customer } from "@/lib/platform/types";
 
 /** Customers (spec 8.16): resellers see their own; admin and staff see everyone's, including direct customers. */
 export function CustomersClient() {
   const router = useRouter();
   const { me, isTenant, rules } = usePermission();
+  const { t } = useI18n();
   const [q, setQ] = useState("");
   const [owner, setOwner] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -41,7 +43,7 @@ export function CustomersClient() {
     },
     { id: "email", header: "Email", cell: (c) => c.email || <span className="text-fg-3">—</span>, sortValue: (c) => c.email },
     { id: "phone", header: "Phone", cell: (c) => <span className="tabular">{c.phone || "—"}</span> },
-    ...(isTenant ? [{ id: "reseller", header: "Reseller", cell: (c: Customer) => c.resellerName ?? <span className="text-fg-2">Direct</span>, sortValue: (c: Customer) => c.resellerName ?? "" }] : []),
+    ...(isTenant ? [{ id: "reseller", header: "Reseller", cell: (c: Customer) => c.resellerName ?? <span className="text-fg-2">{t("Direct")}</span>, sortValue: (c: Customer) => c.resellerName ?? "" }] : []),
     { id: "esims", header: "eSIMs", align: "right", cell: (c) => <span className="tabular">{c.esimCount}</span>, sortValue: (c) => c.esimCount },
     { id: "since", header: "Customer since", cell: (c) => <span className="text-fg-2">{formatDate(c.createdAt)}</span>, sortValue: (c) => c.createdAt },
   ];

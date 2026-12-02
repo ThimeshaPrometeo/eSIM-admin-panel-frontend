@@ -30,6 +30,7 @@ input-otp.
 | `UserMenu` | adapt `telephony/user-menu.tsx` | + role switcher and "Reset demo data" (demo) |
 | `NotificationBell` | adapt `telephony/notification-bell.tsx` | |
 | `ThemeToggle` | adapt `telephony/theme-toggle.tsx` | Dark default |
+| `LanguageToggle` | new (`components/platform/language-toggle.tsx`) | English / Italiano; `useI18n()` from `lib/i18n` |
 | `DemoBadge` | new | |
 | `RouteGuard`, `PermissionGate` | new (SIP checks permissions inline) | |
 | `AccessDenied`, `NotFound`, `ErrorState` | new | Glowing line illustrations |
@@ -46,7 +47,7 @@ input-otp.
 | `EstimatedChip` | new | Warning tone |
 | `NetworkBadges` | new | 4G / 5G / VoLTE |
 | `Money`, `DataAmount`, `DateTime`, `CopyValue`, `MonoValue` | new | Geist Mono for IDs/codes; copy button |
-| `DataTable` | adapt the table pattern of `telephony/resellers-view.tsx` / `wallet-ledger-table.tsx` | Sticky glass header, `--surface-3` row hover, pagination, sorting, column visibility, skeleton rows, empty/error. Full generic version in Phase 2; Phase 1 shows the styling |
+| `DataTable` | adapt the table pattern of `telephony/resellers-view.tsx` / `wallet-ledger-table.tsx` | Sticky glass header, `--surface-3` row hover, pagination, sorting, column visibility, skeleton rows, empty/error; optional row selection (`selection`: checkboxes, page select, a bar slot with page and all-matching ids). Full generic version in Phase 2; Phase 1 shows the styling |
 | `PeriodSelect`, `UnitSelect` | adapt `telephony/period-select.tsx`, `pill-select.tsx` | Phase 2 logic, Phase 1 styling |
 | `ConfirmDialog` | adapt the dialog structure of `telephony/account-dialogs.tsx` | Optional **type-to-confirm** |
 | `ReasonDialog` | new | Required reason |
@@ -99,14 +100,15 @@ rounded bar ends; draw-in once. Colours from tokens. Structure adapted from `tel
 | `RevenueProfitChart` | bar + glowing line | Profit and costs |
 | `TrendChart` | bars on one axis: one measure (data used, spend) or two stacked parts that add up to a whole (Yesim cost + profit = revenue, legend under the chart); optional measure `switcher` in the header (Revenue \| Data); dashed daily-average line and an "avg … · best …" subtitle (final days only); estimated days faded with a "What's estimated?" explanation (`ESTIMATE_EXPLAINED`); when an estimated bar is over 1.3× the tallest final day the scale is capped there and the clipped bar shows "↑€4.5k" on top (of neighbouring clipped bars only the tallest, so labels never overlap); charts with the same `syncId` hover together; bars animate only on first draw; click a bar → that day | dashboard |
 | `LiveGlobeCard` | `LiveGlobe` (interactive + `live`: keeps drawing and spinning while on screen, the spin resumes ~3.5 s after a drag unless a country is in focus) with zoom buttons (+, −, reset view; `zoomRequest`) besides scroll and pinch, countries glowing by the chosen measure (`weights`), signals between this month's top 12 countries by data (`arcPool` = overview `signalCountries`: 4 at once, staggered, each slot picks a new pair, weighted to the top countries, when its pulse lands; with a country in focus, `arcHub` makes them run to and from it) and "Updated … ago". Clicking a country with usage focuses the whole dashboard on it (country filter): the globe turns to it and a spotlight strip replaces the feed with its figures, "Usage" and "Show all countries"; "Top countries" becomes "Networks in …" (selecting a network narrows further). The dashboard polls every minute quietly (`useResource` `pollMs`, unchanged parts keep their identity) and keeps the previous figures, dimmed, while a filter change loads (`keepPrevious`) | dashboard |
-| `DonutCard` | donut (top 5 + Other, total in the centre) over a two-column legend with shares; optional measure switch in the header (`action`); colours follow the entity via `colorMap` on the `--series-1…6` tokens (validated with the dataviz script, both themes), fixed by the period's main measure so switching measure doesn't repaint; hover highlights | dashboard (template mix) |
+| `DonutCard` | donut (top 5 + Other, total in the centre) over a two-column legend with shares; optional measure switch in the header (`action`); colours follow the entity via `colorMap` on the `--series-1…6` tokens (validated with the dataviz script, both themes), fixed by the period's main measure so switching measure doesn't repaint; hover highlights; `DonutBody` is the same donut and legend without the card (inside a tab) | dashboard (Package mix tab) |
 | `SupplyTile` | one KPI tile with two lines: Yesim balance runway and Free eSIMs days of stock, each amber/red below the Settings thresholds | dashboard |
-| `NetworksRankCard` | ranked networks (top 8, two columns, country-code chip) with a Data \| Cost \| Profit switch; each row and "+N more networks" open Usage filtered by network | dashboard |
+| `NetworksRankCard` | ranked networks (top 8, country-code chip; two columns of four when the card is 28 rem or wider, else one scrolling column, by container query) with a Data \| Cost \| Profit switch; each row and "+N more networks" open Usage filtered by network | dashboard |
+| `TopEsimsList` (`top-esims-list.tsx`) | the dashboard's Top eSIMs: column header, then up to 10 two-line rows (rank, status dot, display name, "Unusual" badge with its tooltip; ICCID last 4 · reseller · template; last network with flag and relative time; data with a small bar; cost or spend with a tooltip), the ranked column emphasised; whole row links to the eSIM; scrolls inside the card. Rules (median, ranking, status) in `lib/platform/top-esims.ts` | dashboard (Top eSIMs tab) |
 
 Dashboard pieces (`components/platform/overview-view.tsx`): `OverviewFilterBar` (period presets, time zone, compare toggle,
 Filters popover with reseller / country / network / plan; Clear), slim `KpiTile` (label + trend, value + note, status
 colour from Settings for the runway tiles), `TopCountriesCard` (ranked with bars; selecting one turns the globe to it),
-`TabbedCard` (Needs attention | Plans | Resellers, or Customers for resellers) with `AttentionList` and `MiniTable`.
+`TabbedCard` (Needs attention | Plans | Resellers, or Customers for resellers; Top eSIMs | Package mix; optional `action` right of the tabs) with `AttentionList` and `MiniTable`.
 Layout: 7 KPIs (resellers 6), then [Live globe | Data used | Money], then [Networks · data | Networks · cost | Top countries | tabs].
 
 ## 7. Domain components (built with their pages)
@@ -118,15 +120,30 @@ row; only the rows in view are rendered (fixed row heights, the list scrolls ins
 `lib/platform/price-list.ts`, files in `lib/price-list-export.ts`. `PricingSimulator` takes `initial` (reseller or "direct",
 country, network) and `stacked` (one column, for the side panel).
 
-`QrCard`, `InstallDetails`, `PinPukReveal`, `EsimPlansTable`, `ActivityTimeline`, `PriceRange`, `HoldPreview`,
-`PlanCard`, `CountryFilterList`, `CoveragePanel`, `WalletSummary` (adapt `telephony/wallet-balance.tsx`),
-`FundingQueue`, `HowBillingWorks`, `SellStepper`, `SellResult`.
+`QrCard`, `InstallDetails`, `PinPukReveal`, `EsimPlansTable`, `ActivityTimeline`, `PriceRange`,
+`PlanCard`, `CountryFilterList`, `CoveragePanel`, `HowBillingWorks`, `SellStepper`, `SellResult`.
+
+Prepaid credit (2026-12-02, spec 2.1; `HoldPreview`, `HoldsTable`, `FundingQueue` and `zone-reserve-card.tsx`
+were removed with holds):
+
+| Component | File | Notes |
+|---|---|---|
+| `WalletSummary` | `wallet-summary.tsx` | One main number, Credit (€), with "about N days left at current usage"; then the status chip (OK / Low / Critical / Stopped) with its thresholds, the last top-up and the outstanding amount. Wallet, wallet detail |
+| `CreditBanner` | `credit-banner.tsx` | Shown when Low, Critical or Stopped, with "Request top-up" (`/esim/wallet?request=1`; house wallet: an admin adds credit). Reseller dashboard, wallet, wallet detail, reseller detail, sell flow |
+| `CreditAlertsTable` | `credit-alerts-table.tsx` | Reseller management › Credit alerts (`/esim/resellers?tab=credit&status=…`): credit, last top-up, days left, status filter, search, and Approve on the reseller's pending top-up (`walletsApi.listCreditAlerts`) |
+
+Display helpers in `lib/platform/credit.ts`: `daysLeftText` ("about 12 days left at current usage", "No usage in
+the last 7 days", "Stopped: no credit"), `daysLeftShort` (tables), `creditTone` (text colour per status). The figures
+come from the API's `CreditInfo`; nothing is recomputed in components.
 
 ## 8. Dialog files
 
 | File | Dialogs | Source |
 |---|---|---|
 | `esim-dialogs.tsx` | Suspend, Reactivate, Extend expiry, Add data, Block/Unblock package, Set end of life (type ICCID), Delete package, Remove all packages, Assign customer | new, structure of `account-dialogs.tsx` |
+| `esim-name.tsx` | `EsimNameCell` (display name + ICCID with copy), `LastSeenText` (flag · country · network · time) | new |
+| `esim-sections.tsx` | eSIM page: `EsimTitle` (label edited in place), `RefreshControl`, `CustomerPicker`, `ChangeCustomerDialog`, `DeviceCard` (masked EID/IMEI, audited reveal), `TransferDialog`, `SupportTools` (speed limit, mobile data, SMS) | new |
+| `esim-bulk.tsx` | `EsimBulkBar`, `BulkStatusDialog`, `BulkAssignDialog`, `BulkResultView` (done / skipped / failed) | new |
 | `reseller-dialogs.tsx` | Create reseller, Edit, Suspend/reactivate, Change markup, Top up wallet | adapt `telephony/reseller-dialogs.tsx`, `top-up-dialog.tsx` |
 | `assistant-dialogs.tsx` | Create, Edit, Disable, Emergency disable (admin, reason) | new |
 | `price-list-dialogs.tsx` | `SimulateSheet` (the pricing simulator in a right-hand panel, pre-filled with a country or network and the "Price for"), `SendPriceListDialog` (one reseller's prices as Excel or a watermarked PDF), `ImportPriceListDialog` (supplier CSV → preview of networks added/removed and prices up/down → apply) | new |
@@ -144,7 +161,7 @@ No action menus on these pages: every change is made in place, with its impact s
 | Template detail | `app/(workspace)/esim/plans/[id]/plan-detail-client.tsx` (also the reseller route `/esim/my-plans/templates/[id]`) | Header Status control with confirmation (`statusChange`), Create similar, Sync from OCS; Overview cards (General, Traffic, Throttling, Recurring, Pricing summary) edited in place, each showing `changeImpact` before Save; tabs Coverage, Pricing (`PricingSimulator`), Packages, Settings. Card components in `components/platform/template-*.tsx` |
 | Recurring card | template detail | Summary, timeline of the N packages, `totalCommitment`, live counts, Simulate (`simulateSeries`), "Renewals: running / paused" with reason |
 | Location zones list | `app/(workspace)/esim/zones/zones-client.tsx` | Admin/staff; In use / Unused, hide unused, Build a zone |
-| Zone page | `app/(workspace)/esim/zones/[id]/zone-detail-client.tsx` | Summary cards (price range, "Reserve per package" (`components/platform/zone-reserve-card.tsx`: top 3 dearest networks, median vs most expensive, example 1/5/10/30 GB, "High on this zone" with "Set a reserve on templates" and "Build a zone without expensive networks"), templates), small map, networks grouped by country with "Price for", Columns, exports CSV / Excel / PDF |
-| Zone builder | `app/(workspace)/esim/zones/new/zone-builder-client.tsx` | Build a zone / a new version (`?from=`); filters and live summary from `lib/platform/zone-builder.ts` |
-| `ZoneMoveDialog` | `components/platform/zone-move-dialog.tsx` | "Move templates to this zone": each template's price range and hold before → after, confirm |
+| Zone page | `app/(workspace)/esim/zones/[id]/zone-detail-client.tsx` | Summary cards (supplier price per GB, templates using the zone; the "Reserve per package" card and `zone-reserve-card.tsx` were removed 2026-12-02), small map, networks grouped by country with "Price for", Columns, exports CSV / Excel / PDF |
+| Zone builder | `app/(workspace)/esim/zones/new/zone-builder-client.tsx` | Build a zone / a new version (`?from=`); filters and live summary from `lib/platform/zone-builder.ts`, including "Typical cost of a N GB package" (`zoneSummary.sampleTypical`, `typicalCost`) |
+| `ZoneMoveDialog` | `components/platform/zone-move-dialog.tsx` | "Move templates to this zone": each template's price range per GB before → after, confirm |
 | `RenewalLine` | eSIM detail | "Month 2 of 7 · next renewal … · 5 renewals left" (or "renews until stopped") with a small series timeline; the package menu has Stop future renewals / Resume renewals (admin or owning reseller; refused while the template's renewals are paused) |

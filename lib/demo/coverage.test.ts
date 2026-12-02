@@ -48,7 +48,7 @@ describe("coverage follows plan → zone → networks", () => {
     const zone = (await demoCatalogue.listZones()).find((z) => z.id === "lz51012")!;
     expect(zone.unpricedNetworks).toBeGreaterThan(0);
     expect("usable" in zone).toBe(false);
-    const p = await demoCatalogue.createPlan({ name: "Test on TEST_LZ", sponsor: "SP05", zoneId: "lz50382", dataBytes: 2 ** 30, validityDays: 7, holdOverride: 15, status: "available", priority: 1, costEur: null, hotspot: true, throttling: null, recurring: null, allowedResellerIds: null });
+    const p = await demoCatalogue.createPlan({ name: "Test on TEST_LZ", sponsor: "SP05", zoneId: "lz50382", dataBytes: 2 ** 30, validityDays: 7, status: "available", priority: 1, costEur: null, hotspot: true, throttling: null, recurring: null, allowedResellerIds: null });
     expect(p.kind === "saved" && p.plan.status).toBe("available");
   });
 

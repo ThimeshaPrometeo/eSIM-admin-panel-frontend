@@ -2,14 +2,15 @@
  * Dates (spec 9): stored in UTC, shown in the user's time zone (tenant
  * default Asia/Colombo), with relative times where helpful.
  */
+import { numberLocale } from "@/lib/i18n/store";
 export const DEFAULT_TIME_ZONE = "Asia/Colombo";
 
 const cache = new Map<string, Intl.DateTimeFormat>();
-function fmt(tz: string, opts: Intl.DateTimeFormatOptions) {
-  const key = tz + JSON.stringify(opts);
+function fmt(tz: string, opts: Intl.DateTimeFormatOptions, locale = numberLocale()) {
+  const key = locale + tz + JSON.stringify(opts);
   let f = cache.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...opts });
+    f = new Intl.DateTimeFormat(locale, { timeZone: tz, ...opts });
     cache.set(key, f);
   }
   return f;
@@ -27,12 +28,12 @@ export function formatDateTime(iso: string | null | undefined, tz = DEFAULT_TIME
   return fmt(tz, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 }
 
-/** Axis labels: "23 Nov" (day), "Nov 26" (month), "2026" (year). */
-export function formatAxisDate(isoDate: string, granularity: "day" | "month" | "year" = "day", tz = "UTC"): string {
+/** Axis labels: "23 Nov" (day), "Nov 26" (month), "2026" (year); `locale` for the interface language ("23 nov"). */
+export function formatAxisDate(isoDate: string, granularity: "day" | "month" | "year" = "day", tz = "UTC", locale = numberLocale()): string {
   const d = new Date(isoDate.length === 10 ? `${isoDate}T00:00:00Z` : isoDate);
-  if (granularity === "year") return fmt(tz, { year: "numeric" }).format(d);
-  if (granularity === "month") return fmt(tz, { month: "short", year: "2-digit" }).format(d);
-  return fmt(tz, { day: "numeric", month: "short" }).format(d);
+  if (granularity === "year") return fmt(tz, { year: "numeric" }, locale).format(d);
+  if (granularity === "month") return fmt(tz, { month: "short", year: "2-digit" }, locale).format(d);
+  return fmt(tz, { day: "numeric", month: "short" }, locale).format(d);
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", then the date. Future: "in 3 days". */

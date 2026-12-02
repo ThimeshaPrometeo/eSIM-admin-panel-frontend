@@ -20,6 +20,7 @@ import { esimsApi } from "@/lib/api/esims";
 import { formatDateTime } from "@/lib/platform/dates";
 import { formatMoney } from "@/lib/platform/money";
 import { ORDER_STATUS } from "@/lib/platform/status";
+import { useI18n } from "@/lib/i18n";
 
 /** Order detail (spec 8.6): admins resolve "Being verified" with the ICCID; staff ask the supplier again. */
 export function OrderDetailClient({ id }: { id: string }) {
@@ -27,6 +28,7 @@ export function OrderDetailClient({ id }: { id: string }) {
   const { data: o, error } = useResource(() => esimsApi.getOrder(id), [id]);
   const [resolving, setResolving] = useState<"completed" | "failed" | null>(null);
   const { run, pending } = useAction();
+  const { t, name } = useI18n();
   if (error) return <EmptyState illustration="sim" title="Order not found" description={errorMessage(error)} />;
   const verifying = o?.status === "needs_check";
   return (
@@ -34,7 +36,7 @@ export function OrderDetailClient({ id }: { id: string }) {
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
         <Link href="/esim/orders">
           <ArrowLeft strokeWidth={1.5} />
-          Orders
+          {t("Orders")}
         </Link>
       </Button>
       {!o ? (
@@ -44,34 +46,36 @@ export function OrderDetailClient({ id }: { id: string }) {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-title font-semibold">{o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package"}: {o.planName}</h1>
+                <h1 className="text-title font-semibold">
+                  {t(o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package")}: {name(o.planName)}
+                </h1>
                 <StatusChip status={ORDER_STATUS[o.status]} />
               </div>
               <p className="mt-1 font-mono text-small text-fg-3">{o.id.toUpperCase()}</p>
             </div>
             {o.esimId ? (
               <Button asChild variant="secondary">
-                <Link href={`/esim/esims/${o.esimId}`}>Open the eSIM</Link>
+                <Link href={`/esim/esims/${o.esimId}`}>{t("Open the eSIM")}</Link>
               </Button>
             ) : null}
           </div>
           <dl className="grid grid-cols-2 gap-5 sm:grid-cols-4">
             <Detail label="Created">{formatDateTime(o.createdAt)}</Detail>
             <Detail label="By">{o.userName}</Detail>
-            <Detail label="Reseller">{o.resellerName ?? "Direct sale"}</Detail>
-            <Detail label="Hold">{formatMoney(o.holdAmount)}</Detail>
+            <Detail label="Reseller">{o.resellerName ?? t("Direct sale")}</Detail>
+            <Detail label="Expected cost">{formatMoney(o.expectedCost)}</Detail>
             {o.iccid ? <Detail label="ICCID"><span className="font-mono text-small">{o.iccid}</span></Detail> : null}
-            {o.failureReason ? <Detail label="Reason" className="col-span-2">{o.failureReason}</Detail> : null}
+            {o.failureReason ? <Detail label="Reason" className="col-span-2">{t(o.failureReason)}</Detail> : null}
           </dl>
           {verifying ? (
             <div className="rounded-control border border-[color-mix(in_oklab,var(--warning)_40%,transparent)] bg-[color-mix(in_oklab,var(--warning)_8%,transparent)] p-4">
-              <p className="text-body">The supplier didn&apos;t confirm this order. The hold stays in place until it&apos;s resolved. Don&apos;t sell again to the same customer meanwhile.</p>
+              <p className="text-body">{t("The supplier didn't confirm this order. Nothing is charged until it's resolved. Don't sell again to the same customer meanwhile.")}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {rules.canCheckOrder(me) ? (
                   <Button
                     variant="secondary"
                     disabled={pending}
-                    onClick={() => run(() => esimsApi.checkOrder(o.id), { success: (r) => (r.matched ? "Match found" : "Checked with the supplier"), description: (r) => (r.matched ? undefined : "No eSIM matched yet. Try again later, or resolve it by hand.") })}
+                    onClick={() => run(() => esimsApi.checkOrder(o.id), { success: (r) => (r.matched ? t("Match found") : t("Checked with the supplier")), description: (r) => (r.matched ? undefined : t("No eSIM matched yet. Try again later, or resolve it by hand.")) })}
                   >
                     <RefreshCw strokeWidth={1.5} />
                     Check now
@@ -89,7 +93,7 @@ export function OrderDetailClient({ id }: { id: string }) {
                     </Button>
                   </>
                 ) : (
-                  <p className="text-small text-fg-2">Only an administrator can resolve it.</p>
+                  <p className="text-small text-fg-2">{t("Only an administrator can resolve it.")}</p>
                 )}
               </div>
             </div>
@@ -108,12 +112,13 @@ function ResolveForm({ orderId, outcome, onDone }: { orderId: string; outcome: "
   const [iccid, setIccid] = useState("");
   const [note, setNote] = useState("");
   const { run, pending } = useAction();
+  const { t } = useI18n();
   return (
     <>
       <DialogHeader>
         <DialogTitle>{outcome === "completed" ? "Resolve as completed" : "Resolve as failed"}</DialogTitle>
         <DialogDescription>
-          {outcome === "completed" ? "Enter the ICCID the supplier gave this package. It's checked with the supplier before the order completes." : "The hold is released; nothing was charged."}
+          {outcome === "completed" ? "Enter the ICCID the supplier gave this package. It's checked with the supplier before the order completes." : "Nothing was charged."}
         </DialogDescription>
       </DialogHeader>
       {outcome === "completed" ? (
@@ -133,7 +138,7 @@ function ResolveForm({ orderId, outcome, onDone }: { orderId: string; outcome: "
           variant={outcome === "failed" ? "destructive" : "primary"}
           disabled={pending || (outcome === "completed" ? !/^\d{19,20}$/.test(iccid) : note.trim().length < 3)}
           onClick={async () => {
-            const r = await run(() => esimsApi.resolveOrder(orderId, outcome === "completed" ? { outcome, iccid } : { outcome, note }), { success: outcome === "completed" ? "Order completed" : "Order failed; hold released" });
+            const r = await run(() => esimsApi.resolveOrder(orderId, outcome === "completed" ? { outcome, iccid } : { outcome, note }), { success: outcome === "completed" ? t("Order completed") : t("Order failed; nothing charged") });
             if (r.ok) onDone();
           }}
         >

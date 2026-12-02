@@ -3,9 +3,22 @@
  * the UI never recalculates prices the backend returns. Summaries show 2
  * decimals; per-MB prices 4–6 significant digits.
  */
+import { numberLocale } from "@/lib/i18n/store";
+import { tr } from "@/lib/i18n/translate";
 import type { Money } from "./types";
 
-const eur2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// in the interface language ("€1,234.50" / "1.234,50 €"); one formatter per locale
+const eur2Cache = new Map<string, Intl.NumberFormat>();
+const eur2 = {
+  format: (n: number) => {
+    const loc = numberLocale();
+    let f = eur2Cache.get(loc);
+    if (!f) eur2Cache.set(loc, (f = new Intl.NumberFormat(loc, { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 })));
+    return f.format(n);
+  },
+};
+/** "€x" in English, "x €" in Italian, around an already formatted number. */
+const euro = (s: string) => (numberLocale() === "en-GB" ? `€${s}` : `${s} €`);
 
 export function toNumber(m: Money | number | null | undefined): number {
   if (m === null || m === undefined) return 0;
@@ -29,13 +42,13 @@ export function formatSignedMoney(m: Money | number): string {
 
 /** Per-MB price with 4–6 significant digits: "€0.002584". */
 export function formatPerMb(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "Unavailable";
-  return `€${Number(n.toPrecision(4)).toLocaleString("en-GB", { maximumFractionDigits: 8, minimumFractionDigits: 2 })}`;
+  if (n === null || n === undefined) return tr("Unavailable");
+  return euro(Number(n.toPrecision(4)).toLocaleString(numberLocale(), { maximumFractionDigits: 8, minimumFractionDigits: 2 }));
 }
 
 /** Per-GB price with 2 decimals: "€2.65". */
 export function formatPerGb(perMb: number | null | undefined): string {
-  if (perMb === null || perMb === undefined) return "Unavailable";
+  if (perMb === null || perMb === undefined) return tr("Unavailable");
   return eur2.format(perMb * 1024);
 }
 
@@ -47,6 +60,6 @@ export function money(n: number, decimals = 2): Money {
 
 /** Compact money for chart axes: "€1.2k". */
 export function formatMoneyCompact(n: number): string {
-  if (Math.abs(n) >= 1000) return `€${(n / 1000).toLocaleString("en-GB", { maximumFractionDigits: 1 })}k`;
-  return `€${Math.round(n).toLocaleString("en-GB")}`;
+  if (Math.abs(n) >= 1000) return euro(`${(n / 1000).toLocaleString(numberLocale(), { maximumFractionDigits: 1 })}k`);
+  return euro(Math.round(n).toLocaleString(numberLocale()));
 }

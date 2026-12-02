@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { Slot } from "radix-ui";
 import { ArrowRight } from "lucide-react";
@@ -44,7 +45,8 @@ type ButtonProps = React.ComponentProps<"button"> &
     arrow?: boolean;
   };
 
-function Button({ className, variant, size, asChild = false, arrow, children, onPointerMove, onPointerLeave, ...props }: ButtonProps) {
+function Button({ className, variant, size, asChild = false, arrow, children, onPointerMove, onPointerLeave, "aria-label": ariaLabel, title, ...props }: ButtonProps) {
+  const { t, tn } = useI18n();
   const Comp = asChild ? Slot.Root : "button";
   const glow = useCursorGlow<HTMLButtonElement>();
   const lit = !variant || variant === "primary" || variant === "secondary" || variant === "destructive";
@@ -60,13 +62,15 @@ function Button({ className, variant, size, asChild = false, arrow, children, on
         if (lit) glow.onPointerLeave(e);
         onPointerLeave?.(e);
       }}
+      aria-label={ariaLabel ? t(ariaLabel) : undefined}
+      title={title ? t(title) : undefined}
       {...props}
     >
       {asChild ? (
         children
       ) : (
         <>
-          {children}
+          {tn(children)}
           {arrow ? <ArrowRight className="btn-arrow" strokeWidth={1.75} aria-hidden="true" /> : null}
         </>
       )}

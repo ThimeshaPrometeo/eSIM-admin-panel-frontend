@@ -18,6 +18,7 @@ import {
   writeNavCollapsed,
 } from "@/lib/platform/nav-layout";
 import { can } from "@/lib/platform/permissions";
+import { useI18n } from "@/lib/i18n";
 import { formatMoney } from "@/lib/platform/money";
 import { cn } from "@/lib/utils";
 import { AmbientBackground } from "./ambient-background";
@@ -28,6 +29,7 @@ import { NotificationBell } from "./notification-bell";
 import { PrimaryRail } from "./primary-rail";
 import { AccessDenied } from "./route-states";
 import { SecondaryColumn } from "./secondary-column";
+import { LanguageToggle } from "./language-toggle";
 import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
 
@@ -46,8 +48,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [hovered, setHovered] = useState<string | null>(null);
+  const { t, lang } = useI18n();
 
-  const nav = useMemo(() => (me ? visibleNav(me.role, me.permissions) : []), [me]);
+  // labels in the interface language; ids and hrefs (what routing reads) stay as they are
+  const nav = useMemo(
+    () => (me ? visibleNav(me.role, me.permissions).map((s) => ({ ...s, label: t(s.label), short: t(s.short), tabs: s.tabs.map((x) => ({ ...x, label: t(x.label) })) })) : []),
+    [me, t],
+  );
   const current = findTab(nav, pathname);
   const access = me ? routeAccess(me.role, me.permissions, pathname) : null;
 
@@ -108,6 +115,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (e.target === column.current && e.propertyName === "width") endNavResize();
   };
 
+  // the tab title in the interface language (page metadata is English, set on the server)
+  const tabLabel = current?.tab.label;
+  useEffect(() => {
+    if (lang !== "en" && tabLabel) document.title = `${tabLabel} · eSIM platform`;
+  }, [lang, tabLabel, pathname]);
+
   useEffect(() => {
     if (status === "signed_out") router.replace(`/?next=${encodeURIComponent(pathname)}`);
     else if (me?.mustChangePassword) router.replace("/login/change-password");
@@ -121,7 +134,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="relative min-h-dvh lg:flex">
       <AmbientBackground />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-primary-solid focus:px-4 focus:py-2 focus:text-on-solid">
-        Skip to content
+        {t("Skip to content")}
       </a>
 
       <div className="hidden lg:flex" onMouseLeave={() => setHovered(null)}>
@@ -140,11 +153,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* top bar */}
         <header className="glass-bar sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border px-4 md:px-8 lg:border-b-0 lg:bg-transparent lg:px-10 lg:backdrop-blur-none">
-          <Link href="/esim/dashboard" className="lg:hidden" aria-label="Dashboard">
+          <Link href="/esim/dashboard" className="lg:hidden" aria-label={t("Dashboard")}>
             <LogoMark />
           </Link>
           {current ? (
-            <nav aria-label="Breadcrumb" className="min-w-0">
+            <nav aria-label={t("Breadcrumb")} className="min-w-0">
               <ol className="flex min-w-0 items-center gap-2 text-body text-fg-3">
                 <li className="hidden min-w-0 truncate sm:block">
                   {current.section.tabs[0]!.href !== current.tab.href ? (
@@ -172,11 +185,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="hidden h-9 items-center gap-2 rounded-full border border-border px-3 text-small text-fg-2 transition-colors hover:border-border-strong hover:text-fg md:inline-flex"
               >
                 <Wallet className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Available</span>
-                <span className="font-medium text-fg tabular">{formatMoney(wallet.available)}</span>
+                <span>{t("Credit")}</span>
+                <span className={cn("font-medium tabular", wallet.creditStatus === "ok" ? "text-fg" : wallet.creditStatus === "low" ? "text-warning" : "text-danger")}>{formatMoney(wallet.credit)}</span>
               </Link>
             ) : null}
             <NotificationBell />
+            <LanguageToggle />
             <span className="hidden sm:block">
               <ThemeToggle />
             </span>
@@ -192,7 +206,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main id="main" className={cn("min-w-0 flex-1 px-4 pb-28 pt-6 md:px-8 lg:px-10 lg:pb-6 lg:pt-4")}>
           <div className="mx-auto w-full max-w-[1600px]">
-            {access?.kind === "denied" ? <AccessDenied /> : children}
+            {/* remounted on a language change, so every formatter and memoised label follows it */}
+            <div key={lang} className="contents">
+              {access?.kind === "denied" ? <AccessDenied /> : children}
+            </div>
           </div>
         </main>
       </div>

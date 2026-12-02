@@ -2,6 +2,7 @@
 
 import { memo, useState, type ReactNode } from "react";
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ChartBox } from "./chart-box";
 
@@ -40,45 +41,53 @@ export function colorMap(keys: string[]) {
   return m;
 }
 
-/** Memoised: a background refresh with the same figures doesn't redraw it. */
-export const DonutCard = memo(function DonutCard({
-  title,
-  slices,
-  colorOf,
-  format,
-  totalLabel,
-  action,
-  empty = "No usage in this period",
-  className,
-}: {
+type DonutProps = {
   title: string;
   /** Already cut to top + Other. */
   slices: DonutSlice[];
   colorOf: (key: string) => string;
   format: (v: number) => string;
   totalLabel: string;
+  empty?: string;
+};
+
+/** Memoised: a background refresh with the same figures doesn't redraw it. */
+export const DonutCard = memo(function DonutCard({
+  action,
+  className,
+  ...props
+}: DonutProps & {
   /** In the header, right (a measure switch). */
   action?: ReactNode;
-  empty?: string;
   className?: string;
 }) {
-  const [active, setActive] = useState<string | null>(null);
-  const total = slices.reduce((a, s) => a + s.value, 0);
-  const color = (k: string) => (k === "other" ? OTHER_COLOR : colorOf(k));
   return (
     <section
       className={cn(
         "glass-card flex min-h-0 min-w-0 flex-col overflow-hidden p-3.5 pb-3",
         className,
       )}
-      aria-label={title}
+      aria-label={props.title}
     >
       <header className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate text-body font-semibold">{title}</h2>
+        <h2 className="min-w-0 truncate text-body font-semibold">{props.title}</h2>
         {action}
       </header>
+      <DonutBody {...props} />
+    </section>
+  );
+});
+
+/** The donut and its legend without the card (inside a tabbed card). `title` names the legend. */
+export const DonutBody = memo(function DonutBody({ title, slices, colorOf, format, totalLabel, empty }: DonutProps) {
+  const { t } = useI18n();
+  const [active, setActive] = useState<string | null>(null);
+  const total = slices.reduce((a, s) => a + s.value, 0);
+  const color = (k: string) => (k === "other" ? OTHER_COLOR : colorOf(k));
+  return (
+    <>
       {total <= 0 ? (
-        <p className="m-auto text-small text-fg-3">{empty}</p>
+        <p className="m-auto text-small text-fg-3">{empty ?? t("No usage in this period")}</p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
           {/* the donut takes the height the legend leaves, square and centred */}
@@ -139,7 +148,7 @@ export const DonutCard = memo(function DonutCard({
           </div>
           <ul
             className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-[3px]"
-            aria-label={`${title}: share by item`}
+            aria-label={t("{title}: share by item", { title })}
           >
             {slices.map((s) => (
               <li
@@ -173,6 +182,6 @@ export const DonutCard = memo(function DonutCard({
           </ul>
         </div>
       )}
-    </section>
+    </>
   );
 });

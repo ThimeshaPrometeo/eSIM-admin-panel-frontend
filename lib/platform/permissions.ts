@@ -113,10 +113,16 @@ export const rules = {
   canAdjustWallet: (me: Who) => me?.role === "admin" && can(me.permissions, "wallets", "manage"),
   canApproveTopups: (me: Who) => isTenant(me) && can(me?.permissions, "topup_requests", "manage"),
   canRequestTopup: (me: Who) => isResellerSide(me) && can(me?.permissions, "topup_requests", "manage"),
-  canCancelWaitingPlan: (me: Who) => can(me?.permissions, "sell_esim", "manage"),
   canEditResellerPlans: (me: Who) => isResellerSide(me) && can(me?.permissions, "reseller_plans", "manage"),
   canManageTeam: (me: Who) => me?.role === "reseller" && can(me.permissions, "team", "manage"),
   /** Admin emergency disable of any assistant (D94). */
   canDisableAnyAssistant: (me: Who) => me?.role === "admin" && can(me.permissions, "assistants"),
   canManageCustomers: (me: Who) => can(me?.permissions, "customers", "manage"),
+  /** Label and customer of an eSIM: anyone who manages eSIMs, in their scope. */
+  canEditEsimLabel: (me: Who) => can(me?.permissions, "esims", "manage"),
+  canChangeEsimCustomer: (me: Who) => can(me?.permissions, "esims", "manage"),
+  /** Move an eSIM to another reseller or to direct sales: admin only. */
+  canTransferEsim: (me: Who) => me?.role === "admin" && can(me.permissions, "esims", "manage"),
+  /** Speed limit, mobile data on/off, SMS to the eSIM: admin and staff. */
+  canUseSupportTools: (me: Who) => isTenant(me) && can(me?.permissions, "esims", "manage"),
 };

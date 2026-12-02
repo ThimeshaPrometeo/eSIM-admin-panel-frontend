@@ -1,8 +1,9 @@
 /**
  * Demo seed (docs/demo-data.md). Deterministic for a given day: one PRNG with
  * a fixed seed, dates relative to "today" in Asia/Colombo so the demo always
- * looks current. Wallet balances are the sum of their ledger; holds and
- * charges follow the pricing rules in ./pricing.
+ * looks current. Wallet credit is the sum of its ledger, walked with the
+ * credit rules of ./billing (usage taken from the credit, the stop at the
+ * threshold, outstanding usage after it); charges follow ./rating.
  */
 import { isPriced, type Network } from "@/lib/platform/coverage";
 import { addDays, dateInZone, daysBetween, DEFAULT_TIME_ZONE, formatDate } from "@/lib/platform/dates";
@@ -10,14 +11,15 @@ import type { Grants } from "@/lib/platform/permission-matrix";
 import type { InstallStatus } from "@/lib/platform/status";
 import { BYTES } from "@/lib/platform/units";
 import { applyCostOverrides, CATALOGUE, zoneNetworks } from "./catalogue";
-import { forEachPackageDay, packageCharges } from "./rating";
-import { available } from "./derive";
+import { forEachPackageDay, forgetLastNetworks, packageCharges } from "./rating";
+import { creditStatus, liveEsimsOf } from "./derive";
 import { demoIp } from "./ip";
 import { periodDays } from "@/lib/platform/template-form";
-import type { DAlert, DAudit, DEsim, DHold, DLedger, DNotification, DOrder, DPackage, DPlan, DRenewal, DState, DTopup, DUsage, DUser } from "./model";
+import type { DAlert, DAudit, DEsim, DLedger, DNotification, DOrder, DPackage, DPlan, DRenewal, DState, DTopup, DUsage, DUser } from "./model";
 import { SCHEMA_VERSION } from "./model";
-import { buyerPricePerMb, holdFor, round2, type Buyer } from "./pricing";
+import { buyerPricePerMb, expectedCostFor, round2, type Buyer } from "./pricing";
 import { createRng, luhn, type Rng } from "./rng";
+import { esimDisplayName } from "@/lib/platform/esim-rules";
 
 export const SEED = 20261119;
 export const SMDP_ADDRESS = "smdp.demo-supplier.example";
@@ -278,9 +280,8 @@ export function createSeed(now: Date = new Date()): DState {
    * Italy (supplier ID 1262510) is 30 GB, priority 1, destination list Italy.
    * Throttling off, hotspot allowed. Data amounts the names don't give are
    * the demo's choice. ENIGMA_LZ and Orange reach €38/GB at their dearest
-   * network, so a hold at the highest price would be €380 for 10 GB: those
-   * templates carry a hold set by the admin (about €12.80 per GB, €320 for
-   * 50 GB). The Italy zone's holds are calculated.
+   * network; usage is charged per MB from the reseller's credit, so nothing
+   * is reserved up front.
    * Lifecycle for the demo: Italy 50GB is a Draft (never sold), Orange 50GB
    * is Retired (no new sales; its packages keep working); the rest Available.
    */
@@ -288,7 +289,7 @@ export function createSeed(now: Date = new Date()): DState {
   const ITALY = "lz79313";
   const ORANGE = "z-orange";
   const monthly = (renewals: number | null): DPlan["recurring"] => ({ period: "monthly", every: 1, renewals, carryOver: false });
-  const template = (id: string, ocsId: string, name: string, sponsor: DPlan["sponsor"], zoneId: string, gb: number, validityDays: number, recurring: DPlan["recurring"], holdOverride: number | null, created: number, extra: Partial<DPlan> = {}): DPlan => ({
+  const template = (id: string, ocsId: string, name: string, sponsor: DPlan["sponsor"], zoneId: string, gb: number, validityDays: number, recurring: DPlan["recurring"], created: number, extra: Partial<DPlan> = {}): DPlan => ({
     id,
     name,
     sponsor,
@@ -299,7 +300,6 @@ export function createSeed(now: Date = new Date()): DState {
     priority: 1,
     destinationList: null,
     renewalsPaused: null,
-    holdOverride,
     costEur: null,
     hotspot: true,
     throttling: null,
@@ -310,17 +310,17 @@ export function createSeed(now: Date = new Date()): DState {
     ...extra,
   });
   const plans: DPlan[] = [
-    template("t-italy", "1262510", "Italy", "SP05", ITALY, 30, 31, monthly(7), null, -220, { destinationList: "Italy" }),
-    template("t-italy-5m", "1262514", "Italy 5 months", "SP05", ITALY, 10, 31, monthly(5), null, -210, { costEur: 45 }),
-    template("t-italy-50", "1262531", "Italy 50GB", "SP05", ITALY, 50, 31, monthly(null), null, -12, { status: "draft" }),
-    template("t-italy-2m", "1262517", "Italy 2 months", "SP05", ITALY, 20, 65, null, null, -200),
-    template("t-orange-50", "1262522", "Orange 50GB", "SP06", ORANGE, 50, 31, monthly(null), 320, -150, { status: "retired" }),
-    template("t-orange-spiccia", "1262520", "Orange Spiccia", "SP06", ORANGE, 10, 31, monthly(null), 128, -160),
+    template("t-italy", "1262510", "Italy", "SP05", ITALY, 30, 31, monthly(7), -220, { destinationList: "Italy" }),
+    template("t-italy-5m", "1262514", "Italy 5 months", "SP05", ITALY, 10, 31, monthly(5), -210, { costEur: 45 }),
+    template("t-italy-50", "1262531", "Italy 50GB", "SP05", ITALY, 50, 31, monthly(null), -12, { status: "draft" }),
+    template("t-italy-2m", "1262517", "Italy 2 months", "SP05", ITALY, 20, 65, null, -200),
+    template("t-orange-50", "1262522", "Orange 50GB", "SP06", ORANGE, 50, 31, monthly(null), -150, { status: "retired" }),
+    template("t-orange-spiccia", "1262520", "Orange Spiccia", "SP06", ORANGE, 10, 31, monthly(null), -160),
     // only Nomad Connect may assign it (our "which resellers may sell it")
-    template("t-orange-50-6m", "1262527", "Orange 50GB 6 Months", "SP06", ORANGE, 50, 31, monthly(6), 320, -90, { allowedResellerIds: ["r3"] }),
-    template("t-enigma", "1262502", "ENIGMA_PLAN", "SP05", ENIGMA, 10, 31, monthly(null), 128, -180),
-    template("t-cesare-6m", "1262505", "6 months Cesare", "SP05", ENIGMA, 20, 31, monthly(6), 256, -180),
-    template("t-spicce-6m", "1262508", "Schede Spicce 6 mesi", "SP05", ENIGMA, 5, 31, monthly(6), 64, -170),
+    template("t-orange-50-6m", "1262527", "Orange 50GB 6 Months", "SP06", ORANGE, 50, 31, monthly(6), -90, { allowedResellerIds: ["r3"] }),
+    template("t-enigma", "1262502", "ENIGMA_PLAN", "SP05", ENIGMA, 10, 31, monthly(null), -180),
+    template("t-cesare-6m", "1262505", "6 months Cesare", "SP05", ENIGMA, 20, 31, monthly(6), -180),
+    template("t-spicce-6m", "1262508", "Schede Spicce 6 mesi", "SP05", ENIGMA, 5, 31, monthly(6), -170),
   ];
   const planById = new Map(plans.map((p) => [p.id, p]));
 
@@ -386,17 +386,18 @@ export function createSeed(now: Date = new Date()): DState {
     defaultMarkupPercent: 25,
     retailMarkupPercent: 25,
     spreadWarningRatio: 3,
-    waitingPlanCancelDays: 30,
-    houseWalletLowThreshold: 500,
+    creditStopThreshold: 0,
+    creditLowPercent: 25,
+    creditCriticalPercent: 10,
     watermark: { statement: true, receipt: true, invoice: true, usage_report: true, price_list: true },
     priceListUpdateMethod: "sync" as "sync" | "csv_import",
     taxWording: "Prices exclude VAT. Telecommunication services supplied under the reverse charge where applicable.",
-    lowWalletThreshold: 50,
     lowStockThreshold: 20,
     supplierRunwayWarnDays: 14,
     supplierRunwayCriticalDays: 7,
     stockRunwayWarnDays: 7,
     stockRunwayCriticalDays: 3,
+    unusualUsageMultiple: 3,
     dailySaleLimit: 50,
     saleCap: 500,
     freeStock: 57,
@@ -426,10 +427,10 @@ export function createSeed(now: Date = new Date()): DState {
     renewals: [],
     orders: [],
     wallets: [
-      { id: "w-house", kind: "house", resellerId: null, balance: 0, outstanding: 0, lowThreshold: settings.houseWalletLowThreshold },
-      ...resellers.map((r) => ({ id: `w-${r.id}`, kind: "reseller" as const, resellerId: r.id, balance: 0, outstanding: 0, lowThreshold: settings.lowWalletThreshold })),
+      { id: "w-house", kind: "house", resellerId: null, balance: 0, outstanding: 0, stoppedAt: null, alertedLevel: "ok" },
+      ...resellers.map((r) => ({ id: `w-${r.id}`, kind: "reseller" as const, resellerId: r.id, balance: 0, outstanding: 0, stoppedAt: null, alertedLevel: "ok" as const })),
     ],
-    holds: [],
+    creditEvents: [],
     ledger: [],
     topups: [],
     notifications: [],
@@ -470,7 +471,7 @@ export function createSeed(now: Date = new Date()): DState {
 
   type PlanStory = "active" | "pending" | "expired" | "deleted";
 
-  /** Adds a package with its order, hold and usage. `start` = first day of use (offset), null = not started. */
+  /** Adds a package with its order and usage. `start` = first day of use (offset), null = not started. */
   const addPackage = (
     e: DEsim,
     plan: DPlan,
@@ -479,11 +480,12 @@ export function createSeed(now: Date = new Date()): DState {
     const buyer = buyerOf(e.resellerId);
     // the trip is planned once the number of usage days is known (below)
     let legs = opts.network ? [{ from: 0, networkId: opts.network.id, altNetworkId: null as string | null }] : null;
-    const holdAmount = holdFor(s, plan, buyer);
+    const expectedCost = expectedCostFor(s, plan, buyer);
     const limitMb = plan.dataBytes / BYTES.MB;
     const pkgId = id("pk");
     const orderId = id("o");
-    const holdId = id("h");
+    // (an id used to be drawn here for the package's hold; kept so every later id stays the same)
+    id("h");
     const activation = opts.story === "pending" ? (rng.chance(0.85) ? "first_use" : "date") : rng.weighted([["first_use", 65], ["now", 30], ["date", 5]] as const);
     const createdAt = at(opts.created, rng.int(8, 20), rng.int(0, 59));
     let state: DPackage["state"] = "pending_activation";
@@ -519,19 +521,6 @@ export function createSeed(now: Date = new Date()): DState {
     // not started yet: where it will be used
     legs ??= planTrip(rng, plan, 1);
     const current = legs[legs.length - 1]!;
-    const live = state === "active" || state === "pending_activation";
-    const hold: DHold = {
-      id: holdId,
-      walletId: walletOf(e.resellerId),
-      packageId: pkgId,
-      esimId: e.id,
-      orderId,
-      amount: holdAmount,
-      used: 0,
-      status: live ? "active" : "settled",
-      createdAt,
-      fundedAt: createdAt,
-    };
     const pkg: DPackage = {
       id: pkgId,
       esimId: e.id,
@@ -549,7 +538,6 @@ export function createSeed(now: Date = new Date()): DState {
       networkId: current.networkId,
       altNetworkId: current.altNetworkId,
       ...(legs.length > 1 ? { legs } : {}),
-      holdId,
       renewalId: opts.renewal?.id ?? null,
       renewalIndex: opts.renewal?.index ?? null,
       chargedFinal: 0,
@@ -565,23 +553,19 @@ export function createSeed(now: Date = new Date()): DState {
       resellerId: e.resellerId,
       userId: userFor(e.resellerId),
       status: "completed",
-      funding: "active",
-      holdAmount,
+      expectedCost,
       failureReason: null,
       idempotencyKey: null,
-      retailAmount: e.resellerId === null && rng.chance(0.5) ? Math.round(holdAmount * 0.6 + 8) : null,
+      retailAmount: e.resellerId === null && rng.chance(0.5) ? Math.round(expectedCost * 1.4 + 8) : null,
       createdAt,
     };
     s.packages.push(pkg);
-    s.holds.push(hold);
     s.orders.push(order);
     // charges come from the rated usage lines (the same rating every page uses)
     const charged = packageCharges(s, pkg);
     pkg.chargedFinal = charged.final;
     pkg.chargedEstimated = charged.estimated;
-    hold.used = round2(charged.final + charged.estimated);
-    if (hold.used > hold.amount) hold.amount = Math.ceil(hold.used);
-    return { pkg, hold, order };
+    return { pkg, order };
   };
 
   const newEsim = (resellerId: string | null, created: number, sponsor: DEsim["sponsor"]): DEsim => {
@@ -621,7 +605,7 @@ export function createSeed(now: Date = new Date()): DState {
 
   /**
    * A recurring template on one eSIM: a new package each period, contiguous,
-   * each with its own order (the first "new_esim", then "renewal") and hold.
+   * each with its own order (the first "new_esim", then "renewal").
    * Packages before the 90-day window aren't kept, but they still count in
    * the series (the newest is number `k + 1`).
    */
@@ -678,7 +662,7 @@ export function createSeed(now: Date = new Date()): DState {
 
   for (const [owner, count] of COUNTS) {
     for (let i = 0; i < count; i++) {
-      // r4, r5 and r6 have no running packages (zero balance, outstanding, suspended)
+      // r4, r5 and r6 have no running packages of their own (quiet, out of credit, suspended)
       const quiet = owner === "r4" || owner === "r5" || owner === "r6";
       const lastStory: PlanStory = quiet ? "expired" : rng.weighted([["active", 47], ["pending", 9], ["expired", 39], ["deleted", 5]] as const);
       const weights = TEMPLATE_WEIGHTS.filter(([id]) => mayAssign(planById.get(id)!, owner));
@@ -728,7 +712,7 @@ export function createSeed(now: Date = new Date()): DState {
   const esimsOf = (resellerId: string | null) => s.esims.filter((e) => e.resellerId === resellerId);
 
   // ---------------------------------------------------------------- stories
-  // r1: a renewal awaiting funds (Italy 5 months, month 3 of 5, due today) and one new eSIM blocked until funded (yesterday)
+  // r1: a renewal created today (Italy 5 months, month 3 of 5, not started) and a new eSIM sold yesterday, not installed yet
   {
     const plan = planById.get("t-italy-5m")!;
     const e = newEsim("r1", -64, plan.sponsor);
@@ -736,21 +720,14 @@ export function createSeed(now: Date = new Date()): DState {
     s.renewals.push(r);
     addPackage(e, plan, { start: -62, created: -63, story: "expired", type: "new_esim", renewal: { id: r.id, index: 1 } });
     addPackage(e, plan, { start: -31, created: -31, story: "expired", type: "renewal", renewal: { id: r.id, index: 2 } });
-    const { pkg, hold, order } = addPackage(e, plan, { start: null, created: 0, story: "pending", type: "renewal", renewal: { id: r.id, index: 3 } });
-    hold.status = "waiting";
-    hold.fundedAt = null;
-    order.status = "awaiting_funds";
-    order.funding = "waiting";
-    pkg.activation = "now";
+    const { pkg } = addPackage(e, plan, { start: null, created: 0, story: "pending", type: "renewal", renewal: { id: r.id, index: 3 } });
+    pkg.activation = "first_use";
     pkg.activationDate = null;
   }
   {
     const e = newEsim("r1", -1, planById.get("t-italy-2m")!.sponsor);
     e.installStatus = "not_installed";
-    const { hold, order, pkg } = addPackage(e, planById.get("t-italy-2m")!, { start: null, created: -1, story: "pending", type: "new_esim" });
-    hold.status = "waiting";
-    hold.fundedAt = null;
-    order.funding = "waiting";
+    const { pkg } = addPackage(e, planById.get("t-italy-2m")!, { start: null, created: -1, story: "pending", type: "new_esim" });
     pkg.activation = "first_use";
     pkg.activationDate = null;
   }
@@ -759,30 +736,39 @@ export function createSeed(now: Date = new Date()): DState {
     const p = s.packages.find((x) => x.state === "active" && s.esims.find((e) => e.id === x.esimId)?.resellerId === "r2")!;
     p.adminBlocked = true;
   }
-  // r5: Orange 50GB plan whose hold was used up on an expensive network; the overrun became an outstanding amount
+  // r5: an Orange 50GB eSIM used heavily on an expensive network ran the credit out three days ago: every
+  // r5 eSIM stopped (the ledger walk below), the rest of that day's usage is outstanding, and the series is paused
   {
     const e = newEsim("r5", -12, "SP06");
-    // its series was stopped by the admin when the overrun became outstanding
-    const rn: DRenewal = { id: id("rn"), esimId: e.id, planId: "t-orange-50", resellerId: "r5", total: null, created: 1, status: "stopped", nextOn: null, stoppedAt: at(-2, 9, 40), stoppedBy: "u-admin" };
+    const rn: DRenewal = { id: id("rn"), esimId: e.id, planId: "t-orange-50", resellerId: "r5", total: null, created: 1, status: "running", nextOn: addDays(today, 21), stoppedAt: null, stoppedBy: null };
     s.renewals.push(rn);
     const expensive = zoneNetworks("z-orange").find((n) => n.iso2 === "ID" && (n.costPerMb ?? 0) > 0.05) ?? zoneNetworks("z-orange").filter(isPriced).sort((a, b) => b.costPerMb! - a.costPerMb!)[0]!;
-    const { pkg, hold } = addPackage(e, planById.get("t-orange-50")!, { start: -10, created: -11, story: "active", type: "new_esim", network: expensive, renewal: { id: rn.id, index: 1 } });
+    const { pkg } = addPackage(e, planById.get("t-orange-50")!, { start: -10, created: -11, story: "active", type: "new_esim", network: expensive, renewal: { id: rn.id, index: 1 } });
     pkg.state = "active";
     pkg.altNetworkId = null;
-    // the template's hold (addPackage raised it to cover its random usage, replaced below)
-    hold.amount = holdFor(s, planById.get("t-orange-50")!, buyerOf("r5"));
-    // heavy use on an expensive network: about €14 more than the hold
+    // heavy use on an expensive network: about €334 in eight days; nothing since the stop
     const price = buyerPricePerMb(s, { kind: "reseller", resellerId: "r5" }, expensive, pkg.planId)!;
     const u = s.usage[pkg.id]!;
-    // the last two days are estimated (priced at the zone's highest rate): this phone stopped two days ago
-    const per = (hold.amount + 14.4) / price / (u.mb.length - 2);
-    u.mb = u.mb.map((_, i) => (i >= u.mb.length - 2 ? 0 : Math.round(per * 10) / 10));
+    const per = 334.4 / price / (u.mb.length - 3);
+    u.mb = u.mb.map((_, i) => (i >= u.mb.length - 3 ? 0 : Math.round(per * 10) / 10));
     const charged = packageCharges(s, pkg);
     pkg.chargedFinal = charged.final;
     pkg.chargedEstimated = charged.estimated;
-    hold.used = hold.amount;
-    hold.status = "exhausted";
-    s.wallets.find((w) => w.id === "w-r5")!.outstanding = round2(charged.final + charged.estimated - hold.amount);
+  }
+
+  // r3: a hotspot user in Dubai: about 2.2 GB a day for three weeks on Orange 50GB 6 Months, several times
+  // the template's median (the dashboard's "Unusual" badge); the first of its six monthly packages
+  {
+    const plan = planById.get("t-orange-50-6m")!;
+    const e = newEsim("r3", -21, plan.sponsor);
+    e.label = "Hotspot";
+    const rn: DRenewal = { id: id("rn"), esimId: e.id, planId: plan.id, resellerId: "r3", total: 6, created: 1, status: "running", nextOn: addDays(today, -20 + periodDays(plan.recurring!, plan.validityDays)), stoppedAt: null, stoppedBy: null };
+    s.renewals.push(rn);
+    const uae = zoneNetworks(plan.zoneId).filter(isPriced).filter((n) => n.iso2 === "AE").sort((a, b) => a.costPerMb! - b.costPerMb!)[0]!;
+    const { pkg } = addPackage(e, plan, { start: -20, created: -21, story: "active", type: "new_esim", network: uae, renewal: { id: rn.id, index: 1 } });
+    pkg.altNetworkId = null;
+    pkg.state = "active";
+    s.usage[pkg.id]!.mb = s.usage[pkg.id]!.mb.map((_, i) => 2000 + ((i * 7) % 5) * 90);
   }
 
   // ------------------------------------------------------- eSIM statuses
@@ -838,6 +824,36 @@ export function createSeed(now: Date = new Date()): DState {
   odd.installStatus = "unknown";
   odd.installStatusRaw = "Pending-Download-Retry";
 
+  // supplier identifiers, device, labels and support settings: from their own random
+  // stream, so the rest of the seed (usage, money) stays exactly the same
+  {
+    const r2 = createRng(SEED + 4242);
+    const LABELS = [
+      "Italy trip", "Company phone 3", "Work iPad", "Honeymoon", "Backup phone", "Europe tour", "Field team 2", "Kids' tablet", "Conference",
+      "Summer in Spain", "Dubai expo", "Company phone 7", "Site visit", "Field team 4", "Second phone", "Ski week", "Family trip", "Roadshow",
+      "Tablet", "Office router", "Morocco tour", "Company phone 12", "Study abroad", "Sales team 1",
+    ];
+    for (const e of s.esims) {
+      e.simName = `${e.sponsor}_${e.iccid.slice(-8)}`;
+      e.subscriberId = String(r2.int(100000000, 999999999));
+      e.imsi = `23450${r2.digits(10)}`;
+      e.msisdn = r2.chance(0.35) ? `+447${r2.digits(9)}` : null;
+      const reported = e.installStatus !== "not_installed";
+      e.eid = reported ? `8904903200${r2.digits(22)}` : null;
+      const imeiBody = `35${r2.digits(12)}`;
+      e.imei = reported && e.installStatus !== "downloaded" ? imeiBody + luhn(imeiBody) : null;
+      // a label set by a story (the hotspot) stays; the draw still happens so the other eSIMs keep theirs
+      const label = r2.chance(0.2) ? r2.pick(LABELS) : null;
+      e.label = e.label ?? label;
+      e.refreshedAt = e.lastActivityAt;
+      e.support = { speedLimitKbps: null, speedChange: null, dataEnabled: true, dataChange: null, lastSms: null };
+    }
+    // one eSIM support slowed down for a customer who asked to save data
+    const slowed = s.esims.find((e) => e.status === "ACTIVE" && e.resellerId === "r1" && e.installStatus === "enabled");
+    if (slowed?.support) slowed.support.speedChange = { at: at(-3, 15, 20), by: "u-support", reason: "Customer asked to save data while roaming" };
+    if (slowed?.support) slowed.support.speedLimitKbps = 1024;
+  }
+
   // ---------------------------------------------------------------- orders
   const failed = (resellerId: string | null, planId: string, created: number, reason: string) => {
     s.orders.push({
@@ -849,18 +865,17 @@ export function createSeed(now: Date = new Date()): DState {
       resellerId,
       userId: userFor(resellerId),
       status: "failed",
-      funding: null,
-      holdAmount: holdFor(s, planById.get(planId)!, buyerOf(resellerId)),
+      expectedCost: expectedCostFor(s, planById.get(planId)!, buyerOf(resellerId)),
       failureReason: reason,
       idempotencyKey: null,
       retailAmount: null,
       createdAt: at(created, rng.int(9, 19), rng.int(0, 59)),
     });
   };
-  failed("r2", "t-enigma", -21, "The supplier rejected the request. No money was taken; the hold was released.");
-  failed("r3", "t-orange-spiccia", -14, "The supplier did not answer in time. No money was taken; the hold was released.");
-  failed(null, "t-italy-5m", -9, "The supplier rejected the request. No money was taken; the hold was released.");
-  failed("r1", "t-italy", -33, "No free eSIM was available. No money was taken; the hold was released.");
+  failed("r2", "t-enigma", -21, "The supplier rejected the request. Nothing was charged.");
+  failed("r3", "t-orange-spiccia", -14, "The supplier did not answer in time. Nothing was charged.");
+  failed(null, "t-italy-5m", -9, "The supplier rejected the request. Nothing was charged.");
+  failed("r1", "t-italy", -33, "No free eSIM was available. Nothing was charged.");
   s.orders.push({
     id: "o-verify",
     type: "new_esim",
@@ -870,8 +885,7 @@ export function createSeed(now: Date = new Date()): DState {
     resellerId: "r2",
     userId: "u-r2",
     status: "needs_check",
-    funding: "active",
-    holdAmount: holdFor(s, planById.get("t-italy-5m")!, buyerOf("r2")),
+    expectedCost: expectedCostFor(s, planById.get("t-italy-5m")!, buyerOf("r2")),
     failureReason: null,
     idempotencyKey: null,
     retailAmount: null,
@@ -887,20 +901,29 @@ export function createSeed(now: Date = new Date()): DState {
       resellerId: r,
       userId: `u-${r}`,
       status: "cancelled",
-      funding: "waiting",
-      holdAmount: holdFor(s, planById.get(plan)!, buyerOf(r)),
-      failureReason: "Cancelled after 30 days without funds.",
+      expectedCost: expectedCostFor(s, planById.get(plan)!, buyerOf(r)),
+      failureReason: "Cancelled before the package was created.",
       idempotencyKey: null,
       retailAmount: null,
       createdAt: at(created, 11),
     });
 
+  // ------------------------------------------------------ re-rate
+  // estimated days are priced at the eSIM's last known network, which only settles once every package and
+  // its usage are in: re-rate every package so the stored charges match what every page computes
+  forgetLastNetworks(s);
+  for (const p of s.packages) {
+    if (!s.usage[p.id]) continue;
+    const c = packageCharges(s, p);
+    p.chargedFinal = c.final;
+    p.chargedEstimated = c.estimated;
+  }
+
   // ------------------------------------------------------ ledger and top-ups
   const ledger: DLedger[] = [];
-  const reservedOf = (walletId: string) =>
-    s.holds.filter((h) => h.walletId === walletId && h.status === "active").reduce((sum, h) => sum + (h.amount - h.used), 0);
 
-  // usage charges per wallet per day: the sum of the rated package-day charges (cents)
+  // usage charges per wallet per day: the sum of the rated package-day charges (cents). The ledger keeps the
+  // day's total per wallet; the transactions list shows it per eSIM from the same lines (lib/api/wallets.demo).
   const chargesByWallet = new Map<string, number[]>();
   forEachPackageDay(s, (_p, date, _lines, charge, owner) => {
     const w = walletOf(owner);
@@ -909,9 +932,20 @@ export function createSeed(now: Date = new Date()): DState {
     if (idx >= 0 && idx < DAYS) arr[idx]! = round2(arr[idx]! + charge);
     chargesByWallet.set(w, arr);
   });
-  const outstandingR5 = s.wallets.find((w) => w.id === "w-r5")!.outstanding;
-  // the r5 overrun beyond its hold: charged until the wallet was empty, the rest is outstanding
-  const TARGET_AVAILABLE: Record<string, number | "zero"> = { "w-house": 2480, "w-r1": 0.4, "w-r2": 1240, "w-r3": 18, "w-r4": "zero", "w-r5": "zero", "w-r6": 85 };
+  /*
+   * Where each wallet's credit ends, given the usage in its last top-up window
+   * (`last`): r1 Critical (6% of its last top-up), r3 Low (18%), r5 ran out
+   * three days ago with €14.40 of that day's usage outstanding; the rest OK.
+   */
+  const TARGET_CREDIT: Record<string, (last: number) => number> = {
+    "w-house": () => 2480,
+    "w-r1": (x) => round2((0.06 * x) / 0.94),
+    "w-r2": () => 1240,
+    "w-r3": (x) => round2((0.18 * x) / 0.82),
+    "w-r4": () => 120,
+    "w-r5": () => -14.4,
+    "w-r6": () => 85,
+  };
   let receiptSeq = 0;
 
   for (const [wi, w] of s.wallets.entries()) {
@@ -920,33 +954,30 @@ export function createSeed(now: Date = new Date()): DState {
     const TOPUP_DAYS: number[] = [-(DAYS - 1)];
     for (let d = -80 + ((wi * 3) % 7); d <= -3; d += 10 + (wi % 3)) TOPUP_DAYS.push(d);
     const charges = (chargesByWallet.get(w.id) ?? new Array<number>(DAYS).fill(0)).map((v) => round2(v));
-    // the r5 overrun beyond its hold was never charged to the wallet: it's the outstanding amount
-    if (w.id === "w-r5") {
-      let rem = outstandingR5;
-      for (let i = DAYS - 1; i >= 0 && rem > 0; i--) {
-        const take = Math.min(rem, charges[i]!);
-        charges[i] = round2(charges[i]! - take);
-        rem = round2(rem - take);
-      }
-    }
     const totalCharges = charges.reduce((a, b) => a + b, 0);
-    const reserved = reservedOf(w.id);
-    const target = TARGET_AVAILABLE[w.id];
-    const finalBalance = target === "zero" ? reserved : reserved + (target ?? 100);
     const windows = TOPUP_DAYS.map((d, i) => [d, TOPUP_DAYS[i + 1] ?? 1] as const);
     const windowSums = windows.map(([from, to]) => {
       let sum = 0;
       for (let d = from; d < to; d++) sum += charges[d + DAYS - 1] ?? 0;
       return sum;
     });
-    // round top-ups up to €10; if that leaves too little for the last one, use exact amounts
+    // round top-ups up to €10; if that leaves too little for the last one, use exact amounts.
+    // The last top-up = the credit we end with + what the last window still has to cover.
+    const target = TARGET_CREDIT[w.id] ?? (() => 100);
+    const lastFor = (a: number[]) => {
+      const rest = round2(totalCharges - a.slice(0, -1).reduce((x, y) => x + y, 0));
+      return round2(target(rest) + rest);
+    };
     let amounts = windowSums.map((sum) => Math.ceil((sum * 1.02) / 10) * 10);
-    const lastFor = (a: number[]) => round2(finalBalance + totalCharges - a.slice(0, -1).reduce((x, y) => x + y, 0));
-    if (lastFor(amounts) < 10) amounts = windowSums.map((sum) => round2(sum));
+    // (a euro over each window, so the credit never touches zero between top-ups)
+    if (lastFor(amounts) < 10) amounts = windowSums.map((sum) => (sum > 0 ? Math.ceil(sum) + 1 : 0));
     amounts[amounts.length - 1] = lastFor(amounts);
 
-    // walk the days in order
+    // walk the days in order with the credit rules: usage is taken from the credit; at the stop threshold
+    // the wallet stops and the rest is outstanding; a top-up pays the outstanding amount first, then resumes
     let balance = 0;
+    let outstanding = 0;
+    let stoppedAt: string | null = null;
     const events: { day: number; kind: "topup" | "charge"; amount: number; i?: number }[] = [];
     TOPUP_DAYS.forEach((d, i) => amounts[i]! > 0 && events.push({ day: d, kind: "topup", amount: amounts[i]!, i }));
     charges.forEach((c, idx) => c > 0 && events.push({ day: idx - (DAYS - 1), kind: "charge", amount: c }));
@@ -955,10 +986,13 @@ export function createSeed(now: Date = new Date()): DState {
       if (ev.kind === "topup") {
         balance = round2(balance + ev.amount);
         const created = at(ev.day, 11, 20);
+        let reference: string;
         if (w.kind === "house") {
-          ledger.push({ id: id("l"), walletId: w.id, type: "deposit", amount: ev.amount, balanceAfter: balance, reference: `DEP-${String(ev.i! + 1).padStart(3, "0")}`, description: "Deposit to the house wallet", estimated: null, createdAt: created });
+          reference = `DEP-${String(ev.i! + 1).padStart(3, "0")}`;
+          ledger.push({ id: id("l"), walletId: w.id, type: "deposit", amount: ev.amount, balanceAfter: balance, reference, description: "Deposit to the house wallet", estimated: null, createdAt: created });
         } else {
-          const receipt = `RC-${today.slice(0, 4)}-${String(++receiptSeq).padStart(4, "0")}`;
+          reference = `RC-${today.slice(0, 4)}-${String(++receiptSeq).padStart(4, "0")}`;
+          const paid = round2(Math.min(outstanding, balance));
           const t: DTopup = {
             id: id("t"),
             resellerId: w.resellerId!,
@@ -972,34 +1006,52 @@ export function createSeed(now: Date = new Date()): DState {
             decidedAt: created,
             decidedBy: "u-admin",
             decisionNote: null,
-            receiptNumber: receipt,
-            outstandingPaid: 0,
-            plansFunded: 0,
+            receiptNumber: reference,
+            outstandingPaid: paid,
+            resumed: stoppedAt !== null,
           };
           s.topups.push(t);
-          ledger.push({ id: id("l"), walletId: w.id, type: "topup", amount: ev.amount, balanceAfter: balance, reference: receipt, description: "Wallet top-up (bank transfer)", estimated: null, createdAt: created });
+          ledger.push({ id: id("l"), walletId: w.id, type: "topup", amount: ev.amount, balanceAfter: balance, reference, description: "Wallet top-up (bank transfer)", estimated: null, createdAt: created });
+        }
+        if (outstanding > 0) {
+          const paid = round2(Math.min(outstanding, balance));
+          outstanding = round2(outstanding - paid);
+          balance = round2(balance - paid);
+          ledger.push({ id: id("l"), walletId: w.id, type: "outstanding_recovery", amount: -paid, balanceAfter: balance, reference, description: "Outstanding amount paid", estimated: null, createdAt: created });
+        }
+        if (stoppedAt && outstanding <= 0 && balance > settings.creditStopThreshold) {
+          s.creditEvents.push({ id: id("ce"), walletId: w.id, kind: "resumed", at: created, esimIds: [], credit: balance, reference });
+          stoppedAt = null;
         }
       } else {
-        balance = round2(balance - ev.amount);
         const date = addDays(today, ev.day);
         const est = ev.day >= -1 || (s.lateDays[w.resellerId ?? "house"] ?? []).includes(date);
-        ledger.push({ id: id("l"), walletId: w.id, type: "usage_charge", amount: -ev.amount, balanceAfter: balance, reference: `UC-${date}`, description: `Data usage on ${date}`, estimated: est, createdAt: at(ev.day, 23, 50) });
+        const created = at(ev.day, 23, 50);
+        const charged = stoppedAt ? 0 : round2(Math.min(ev.amount, Math.max(0, balance)));
+        const owed = round2(ev.amount - charged);
+        if (charged > 0) {
+          balance = round2(balance - charged);
+          ledger.push({ id: id("l"), walletId: w.id, type: "usage_charge", amount: -charged, balanceAfter: balance, reference: `UC-${date}`, description: `Data usage on ${date}`, estimated: est, createdAt: created });
+        }
+        if (owed > 0) {
+          outstanding = round2(outstanding + owed);
+          ledger.push({ id: id("l"), walletId: w.id, type: "usage_outstanding", amount: -owed, balanceAfter: balance, reference: `UC-${date}`, description: `Data usage on ${date}: recorded as outstanding (credit stopped)`, estimated: est, createdAt: created });
+        }
+        if (!stoppedAt && balance <= settings.creditStopThreshold) {
+          stoppedAt = created;
+          s.creditEvents.push({ id: id("ce"), walletId: w.id, kind: "stopped", at: created, esimIds: [], credit: balance, reference: `UC-${date}` });
+        }
       }
     }
     w.balance = round2(balance);
-  }
-
-  // holds reserved recently show in the ledger (balance unchanged)
-  for (const h of s.holds) {
-    if (h.status !== "active" || !h.fundedAt) continue;
-    const w = s.wallets.find((x) => x.id === h.walletId)!;
-    if (new Date(h.fundedAt).getTime() < now.getTime() - 20 * 86400000) continue;
-    const before = [...ledger].filter((l) => l.walletId === w.id && l.createdAt <= h.fundedAt!).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).pop();
-    const pkg = s.packages.find((p) => p.id === h.packageId)!;
-    ledger.push({ id: id("l"), walletId: w.id, type: "hold", amount: -h.amount, balanceAfter: before?.balanceAfter ?? 0, reference: h.orderId.toUpperCase(), description: `Hold for ${pkg.name}`, estimated: null, createdAt: h.fundedAt });
+    w.outstanding = round2(outstanding);
+    w.stoppedAt = stoppedAt;
   }
   ledger.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   s.ledger = ledger;
+  // who each stop reached: the wallet's eSIMs with a running package (r5's, stopped three days ago)
+  for (const ev of s.creditEvents) ev.esimIds = liveEsimsOf(s, s.wallets.find((w) => w.id === ev.walletId)!);
+  for (const w of s.wallets) w.alertedLevel = creditStatus(s, w);
 
   // ---- our prepaid account at Yesim: deposits, and the balance Yesim reports (a late report makes a small difference)
   let yesimCost = 0;
@@ -1024,11 +1076,11 @@ export function createSeed(now: Date = new Date()): DState {
   s.supplier.reportedBalance = round2(implied - 3.82);
   s.supplier.reportedAt = new Date(now.getTime() - 35 * 60000).toISOString();
 
-  // more top-up requests: pending, rejected, cancelled
+  // more top-up requests: pending (the stopped reseller's, which resumes its eSIMs once approved), rejected, cancelled
   s.topups.push(
-    { id: "t-pending-r4", resellerId: "r4", walletId: "w-r4", amount: 250, paymentReference: "BT40221873", note: "Transfer sent this morning.", status: "pending", requestedBy: "u-r4", createdAt: new Date(now.getTime() - 2 * 3600000).toISOString(), decidedAt: null, decidedBy: null, decisionNote: null, receiptNumber: null, outstandingPaid: null, plansFunded: null },
-    { id: id("t"), resellerId: "r3", walletId: "w-r3", amount: 500, paymentReference: "BT11930455", note: "", status: "rejected", requestedBy: "u-r3", createdAt: at(-6, 16), decidedAt: at(-5, 10), decidedBy: "u-admin", decisionNote: "Payment not received. Please check the bank reference.", receiptNumber: null, outstandingPaid: null, plansFunded: null },
-    { id: id("t"), resellerId: "r1", walletId: "w-r1", amount: 100, paymentReference: "", note: "Wrong amount", status: "cancelled", requestedBy: "u-r1", createdAt: at(-18, 12), decidedAt: at(-18, 12, 20), decidedBy: "u-r1", decisionNote: null, receiptNumber: null, outstandingPaid: null, plansFunded: null },
+    { id: "t-pending-r5", resellerId: "r5", walletId: "w-r5", amount: 400, paymentReference: "BT40221873", note: "Transfer sent this morning.", status: "pending", requestedBy: "u-r5", createdAt: new Date(now.getTime() - 2 * 3600000).toISOString(), decidedAt: null, decidedBy: null, decisionNote: null, receiptNumber: null, outstandingPaid: null, resumed: null },
+    { id: id("t"), resellerId: "r3", walletId: "w-r3", amount: 500, paymentReference: "BT11930455", note: "", status: "rejected", requestedBy: "u-r3", createdAt: at(-6, 16), decidedAt: at(-5, 10), decidedBy: "u-admin", decisionNote: "Payment not received. Please check the bank reference.", receiptNumber: null, outstandingPaid: null, resumed: null },
+    { id: id("t"), resellerId: "r1", walletId: "w-r1", amount: 100, paymentReference: "", note: "Wrong amount", status: "cancelled", requestedBy: "u-r1", createdAt: at(-18, 12), decidedAt: at(-18, 12, 20), decidedBy: "u-r1", decisionNote: null, receiptNumber: null, outstandingPaid: null, resumed: null },
   );
 
   // -------------------------------------------------- stock deliveries
@@ -1056,7 +1108,7 @@ export function createSeed(now: Date = new Date()): DState {
   // -------------------------------------------------------------- alerts
   {
     const usedPct = (p: DPackage) => ((s.usage[p.id]?.mb ?? []).reduce((a, x) => a + x, 0) * BYTES.MB) / p.limitBytes;
-    const label = (e: DEsim) => `eSIM …${e.iccid.slice(-6)}`;
+    const label = (e: DEsim) => esimDisplayName({ iccid: e.iccid, label: e.label, customerName: s.customers.find((c) => c.id === e.customerId)?.name });
     const alert = (a: Omit<DAlert, "id" | "updatedAt" | "updatedBy" | "ruleId" | "esimId" | "resellerId" | "href"> & Partial<DAlert>): DAlert => ({
       id: id("al"),
       ruleId: null,
@@ -1083,15 +1135,33 @@ export function createSeed(now: Date = new Date()): DState {
       const p = [...pkgsOf(ruled.id)].sort((a, b) => usedPct(b) - usedPct(a))[0]!;
       s.alerts.push(alert({ type: "usage_threshold", severity: "danger", title: `Data use at 100%: ${label(ruled)} suspended`, detail: `${p.name} used ${Math.min(100, Math.floor(usedPct(p) * 100))}% of its data; the 100% rule suspended the eSIM.`, resellerId: ruled.resellerId, esimId: ruled.id, href: `/esim/esims/${ruled.id}`, ruleId: "rule-100", status: "open", createdAt: ago(60 * 26) }));
     }
-    // wallets below their warning, from the real balances
-    for (const w of s.wallets.filter((x) => x.kind === "reseller")) {
-      const r = s.resellers.find((x) => x.id === w.resellerId)!;
-      if (r.status !== "active" || available(s, w) >= w.lowThreshold) continue;
-      s.alerts.push(alert({ type: "low_wallet", severity: "warning", title: `Low wallet: ${r.companyName}`, detail: `Available €${available(s, w).toFixed(2)}, below the €${w.lowThreshold.toFixed(2)} warning.`, resellerId: r.id, href: r.id === "r5" ? `/esim/wallets/${w.id}` : `/esim/wallets/${w.id}`, status: "open", createdAt: ago(60 * 9 + s.alerts.length * 37) }));
+    // credit alerts from the real credit: Low, Critical and Stopped (the level each wallet is at now)
+    for (const w of s.wallets) {
+      const level = creditStatus(s, w);
+      if (level === "ok") continue;
+      const name = w.resellerId ? s.resellers.find((x) => x.id === w.resellerId)!.companyName : "House wallet";
+      const pct = level === "low" ? settings.creditLowPercent : settings.creditCriticalPercent;
+      const stop = s.creditEvents.filter((e) => e.walletId === w.id && e.kind === "stopped").at(-1);
+      s.alerts.push(
+        alert({
+          type: `credit_${level}`,
+          severity: level === "low" ? "warning" : "danger",
+          title: level === "stopped" ? `Stopped: no credit: ${name}` : `Credit ${level}: ${name}`,
+          detail:
+            level === "stopped"
+              ? `Credit reached €${settings.creditStopThreshold.toFixed(2)}. All eSIMs stopped and new sales are blocked until a top-up.`
+              : `Credit is €${w.balance.toFixed(2)}, below ${pct}% of the last top-up.`,
+          resellerId: w.resellerId,
+          walletId: w.id,
+          href: w.kind === "house" ? `/esim/wallets/${w.id}` : "/esim/resellers?tab=credit",
+          status: "open",
+          createdAt: stop?.at ?? ago(60 * 9 + s.alerts.length * 37),
+        }),
+      );
     }
     const r5 = s.wallets.find((w) => w.id === "w-r5")!;
     if (r5.outstanding > 0)
-      s.alerts.push(alert({ type: "outstanding_balance", severity: "danger", title: "Outstanding amount: Atlas Mobile Partners", detail: `€${r5.outstanding.toFixed(2)} of usage wasn't covered by the hold. New packages are refused until it's paid.`, resellerId: "r5", href: "/esim/wallets/w-r5", status: "open", createdAt: ago(60 * 30) }));
+      s.alerts.push(alert({ type: "outstanding_balance", severity: "danger", title: "Outstanding amount: Atlas Mobile Partners", detail: `€${r5.outstanding.toFixed(2)} of usage was reported after the credit ran out. It's taken first from the next top-up.`, resellerId: "r5", walletId: "w-r5", href: "/esim/wallets/w-r5", status: "open", createdAt: r5.stoppedAt ?? ago(60 * 30) }));
     s.alerts.push(
       alert({ type: "order_needs_check", severity: "warning", title: "An order is being verified", detail: "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours. Don't sell again until it's checked.", resellerId: "r2", href: "/esim/orders/o-verify", status: "open", createdAt: ago(50) }),
       alert({ type: "usage_rating_late", severity: "warning", title: "Usage report is late: Blue Horizon Tours", detail: `Usage for ${formatDate(`${addDays(today, -3)}T12:00:00Z`)} is still estimated; the supplier's nightly report hasn't arrived.`, resellerId: "r2", href: "/esim/transactions", status: "acknowledged", createdAt: ago(60 * 20), updatedAt: ago(60 * 18), updatedBy: "u-support" }),
@@ -1100,21 +1170,6 @@ export function createSeed(now: Date = new Date()): DState {
       alert({ type: "low_stock", severity: "warning", title: "Low stock", detail: `17 free eSIMs left, below the warning at ${settings.lowStockThreshold}. Resolved by delivery STOCK-2026-04.`, href: "/esim/inventory", status: "resolved", createdAt: at(-37, 11, 5), updatedAt: at(-36, 10, 0) }),
       alert({ type: "price_list_changed", severity: "info", title: "Yesim price list changed (version 14)", detail: "8 networks changed price: 4 up, 4 down.", href: "/esim/price-list?tab=history", status: "acknowledged", createdAt: at(-32, 2, 12), updatedAt: at(-32, 9, 40), updatedBy: "u-admin" }),
     );
-    // house wallet: the last time it went below the warning, and the deposit that lifted it
-    const house = s.ledger.filter((l) => l.walletId === "w-house" && l.type !== "hold");
-    let low: DLedger | null = null;
-    for (const l of house) {
-      if (!low && l.balanceAfter < settings.houseWalletLowThreshold) low = l;
-      else if (low && l.type === "deposit" && l.balanceAfter >= settings.houseWalletLowThreshold) {
-        const lowAt = low;
-        const last = s.alerts.find((a) => a.type === "house_wallet_low");
-        const a = alert({ type: "house_wallet_low", severity: "warning", title: "House wallet low", detail: `The house wallet went below €${settings.houseWalletLowThreshold.toFixed(2)} (€${lowAt.balanceAfter.toFixed(2)}). Resolved by deposit ${l.reference}.`, href: "/esim/wallets/w-house", status: "resolved", createdAt: lowAt.createdAt, updatedAt: l.createdAt, updatedBy: "u-admin" });
-        if (last) Object.assign(last, a);
-        else s.alerts.push(a);
-        low = null;
-      }
-    }
-    if (low) s.alerts.push(alert({ type: "house_wallet_low", severity: "warning", title: "House wallet low", detail: `Balance €${low.balanceAfter.toFixed(2)}, below the €${settings.houseWalletLowThreshold.toFixed(2)} warning.`, href: "/esim/wallets/w-house", status: "open", createdAt: low.createdAt }));
     s.alerts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -1130,18 +1185,21 @@ export function createSeed(now: Date = new Date()): DState {
   });
   const v = s.esims.find((e) => e.resellerId === "r1" && pkgsOf(e.id).some((p) => p.state === "active"))!;
   s.notifications.push(
-    notify("u-admin", "Top-up request from Coral Bay Holidays", "€250.00 is waiting for approval.", "/esim/topup-requests", 120),
+    notify("u-admin", "Top-up request from Atlas Mobile Partners", "€400.00 is waiting for approval. Their eSIMs are stopped: no credit.", "/esim/topup-requests", 120),
     notify("u-admin", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
-    notify("u-admin", "Low wallet: Nomad Connect", "Available balance is below €50.00.", "/esim/wallets/w-r3", 60 * 9),
+    notify("u-admin", "Credit low: Nomad Connect", `Credit is below ${settings.creditLowPercent}% of the last top-up. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 9),
+    notify("u-admin", "Credit critical: Lanka Roam Travels", `Credit is below ${settings.creditCriticalPercent}% of the last top-up. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 4),
     notify("u-admin", "Usage report is late", "Blue Horizon Tours: usage for 3 days ago is still estimated.", "/esim/transactions", 60 * 20, true),
-    notify("u-admin", "Outstanding amount: Atlas Mobile Partners", `€${outstandingR5.toFixed(2)} of usage wasn't covered. New packages are refused until it's paid.`, "/esim/wallets/w-r5", 60 * 30, true),
+    notify("u-admin", "Stopped: no credit: Atlas Mobile Partners", `Their eSIMs are stopped and new sales blocked. €${s.wallets.find((w) => w.id === "w-r5")!.outstanding.toFixed(2)} of usage is outstanding. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 24 * 3, true),
     notify("u-admin", "Stock running low", "23 free eSIMs left; the warning is at 20.", "/esim/inventory", 60 * 50, true),
     notify("u-support", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
     notify("u-support", "eSIM suspended by a rule", "Data use reached 100% on an eSIM with auto-suspend.", "/esim/esims", 60 * 26, true),
-    notify("u-r1", "2 packages are waiting for funds", "Top up your wallet to start them. They're funded oldest first.", "/esim/wallet", 60 * 20),
-    notify("u-r1", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
+    notify("u-r1", "Credit critical", `Your credit is below ${settings.creditCriticalPercent}% of your last top-up. Your eSIMs stop when it runs out. We've emailed you too.`, "/esim/wallet", 60 * 4),
+    notify("u-r3", "Credit low", `Your credit is below ${settings.creditLowPercent}% of your last top-up. We've emailed you too.`, "/esim/wallet", 60 * 9),
+    notify("u-r5", "Your eSIMs are stopped: no credit", "Top up to resume them; the outstanding amount is taken first. We've emailed you too.", "/esim/wallet", 60 * 24 * 3),
+    notify("u-r1", "Data use at 80%", `${esimDisplayName({ iccid: v.iccid, label: v.label, customerName: s.customers.find((c) => c.id === v.customerId)?.name })} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
     notify("u-r1", "Top-up approved", "Your top-up was added to your wallet.", "/esim/wallet", 60 * 24 * 12, true),
-    notify("u-sahan", "Data use at 80%", `eSIM …${v.iccid.slice(-6)} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
+    notify("u-sahan", "Data use at 80%", `${esimDisplayName({ iccid: v.iccid, label: v.label, customerName: s.customers.find((c) => c.id === v.customerId)?.name })} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
   );
   const audit = (actorId: string | null, action: string, entityType: string, entityId: string, summary: string, resellerId: string | null, createdAt: string, changes: DAudit["changes"] = null): DAudit => ({
     id: id("a"),
@@ -1169,6 +1227,14 @@ export function createSeed(now: Date = new Date()): DState {
   for (const o of s.orders) {
     const plan = planNameOf(o.planId);
     entries.push(audit(o.userId, o.type === "new_esim" ? "order.created" : "order.plan_added", "order", o.id, `${o.type === "new_esim" ? "Sold an eSIM" : "Assigned a package"}: ${plan} (${nameOf(o.resellerId)})`, o.resellerId, past(o.createdAt)));
+  }
+  // credit stops and resumes (system: the credit check)
+  for (const ev of s.creditEvents) {
+    const w = s.wallets.find((x) => x.id === ev.walletId)!;
+    const n = ev.esimIds.length;
+    entries.push(
+      audit(null, ev.kind === "stopped" ? "wallet.credit_stopped" : "wallet.credit_resumed", "wallet", w.id, ev.kind === "stopped" ? `Credit ran out (€${ev.credit.toFixed(2)}): ${n} eSIM${n === 1 ? "" : "s"} stopped, renewals paused, new sales blocked` : `Credit restored (€${ev.credit.toFixed(2)}): ${n} eSIM${n === 1 ? "" : "s"} resumed`, w.resellerId, past(ev.at)),
+    );
   }
   // top-up requests decided
   for (const t of s.topups)

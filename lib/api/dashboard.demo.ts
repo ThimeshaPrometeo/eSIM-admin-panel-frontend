@@ -97,7 +97,7 @@ export const demoDashboard = {
 
       const sold = new Map<string, number>();
       for (const o of s.orders)
-        if ((o.status === "completed" || o.status === "awaiting_funds") && inScope(o.resellerId) && o.createdAt.slice(0, 10) >= period.from && o.createdAt.slice(0, 10) <= period.to) {
+        if (o.status === "completed" && inScope(o.resellerId) && o.createdAt.slice(0, 10) >= period.from && o.createdAt.slice(0, 10) <= period.to) {
           const name = s.plans.find((p) => p.id === o.planId)?.name ?? "";
           sold.set(name, (sold.get(name) ?? 0) + 1);
         }
@@ -105,7 +105,7 @@ export const demoDashboard = {
       const walletIds = new Set(s.wallets.filter((w) => inScope(w.resellerId) && (c.tenant || w.kind === "reseller")).map((w) => w.id));
       const tx = new Map(buckets.map((b) => [b, { credits: 0, debits: 0 }]));
       for (const l of s.ledger) {
-        if (!walletIds.has(l.walletId) || l.type === "hold" || l.type === "hold_release") continue;
+        if (!walletIds.has(l.walletId) || l.type === "usage_outstanding") continue;
         const day = dateInZone(new Date(l.createdAt));
         if (day < period.from || day > period.to) continue;
         const slot = tx.get(bucketOf(day, period.granularity));
@@ -122,7 +122,7 @@ export const demoDashboard = {
           totalEsims: views.length,
           activeEsims: active,
           dataUsedBytes: used,
-          available: ownWallet?.available ?? null,
+          credit: ownWallet?.credit ?? null,
           revenue: showRevenue ? money(revenueTotal) : null,
           previous: { activeEsims: activePrev, dataUsedBytes: usedPrev, revenue: showRevenue ? money(revenuePrev) : null },
         },

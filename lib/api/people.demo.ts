@@ -82,7 +82,7 @@ export const demoPeople = {
       };
       c.s.resellers.push(r);
       c.s.markupHistory.push({ id: `mh${++c.s.seq}`, resellerId: id, effectiveAt: nowIso(), markupPercent: r.markupPercent, previousPercent: null, changedAt: nowIso(), changedBy: c.u.id, reason: "Starting markup" });
-      c.s.wallets.push({ id: `w-${id}`, kind: "reseller", resellerId: id, balance: 0, outstanding: 0, lowThreshold: c.s.settings.lowWalletThreshold });
+      c.s.wallets.push({ id: `w-${id}`, kind: "reseller", resellerId: id, balance: 0, outstanding: 0, stoppedAt: null, alertedLevel: "stopped" });
       const first: DUser = {
         id: `u-${id}`,
         username,
@@ -146,7 +146,7 @@ export const demoPeople = {
       });
       r.markupPercent = input.markupPercent;
     }),
-  /** Admin credit (or debit) to a reseller wallet from the reseller page. A credit runs the funding queue. */
+  /** Admin credit (or debit) to a reseller wallet from the reseller page. A credit pays any outstanding amount first and resumes stopped eSIMs. */
   adjustResellerWallet: (id: string, input: { direction: "credit" | "debit"; amount: number; description: string }) =>
     write(() => {
       const c = authorize("wallets", "manage");
@@ -155,13 +155,13 @@ export const demoPeople = {
       if (!w) throw new ApiError(404, "NOT_FOUND");
       const reference = `ADJ-${String(++c.s.seq).padStart(5, "0")}`;
       if (input.direction === "debit") {
-        debitWallet(c.s, w, input.amount, { reference, description: input.description });
+        debitWallet(c.s, w, input.amount, { reference, description: input.description }, c.u.id);
         audit(c, "wallet.adjusted", "wallet", w.id, `Debit ${formatMoney(input.amount)}: ${input.description}`, id);
-        return { outstandingPaid: 0, plansFunded: 0 };
+        return { outstandingPaid: 0, resumed: false };
       }
-      const effect = creditWallet(c.s, w, input.amount, { type: "adjustment", reference, description: input.description });
+      const effect = creditWallet(c.s, w, input.amount, { type: "adjustment", reference, description: input.description }, c.u.id);
       audit(c, "wallet.adjusted", "wallet", w.id, `Credit ${formatMoney(input.amount)}: ${input.description}`, id);
-      notify(c.s, resellerAudience(c.s, id), "Wallet credited", `${formatMoney(input.amount)} was added to your wallet.`, "/esim/wallet");
+      notify(c.s, resellerAudience(c.s, id), "Credit added", `${formatMoney(input.amount)} was added to your credit.${effect.resumed ? " Your eSIMs are running again." : ""}`, "/esim/wallet");
       return effect;
     }),
   listResellerAudit: (id: string) =>
@@ -185,7 +185,7 @@ export const demoPeople = {
         d.setUTCMonth(d.getUTCMonth() - m);
         const label = d.toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
         const charges = c.s.ledger
-          .filter((l) => l.walletId === `w-${id}` && l.type === "usage_charge" && l.createdAt.slice(0, 7) === d.toISOString().slice(0, 7))
+          .filter((l) => l.walletId === `w-${id}` && (l.type === "usage_charge" || l.type === "usage_outstanding") && l.createdAt.slice(0, 7) === d.toISOString().slice(0, 7))
           .reduce((a, l) => a - l.amount, 0);
         return { id: `st-${id}-${m}`, number: `ST-${d.getUTCFullYear()}-${String(40 + m * 7 + Number(id.replace(/\D/g, "") || 1)).padStart(4, "0")}`, kind: "statement" as const, title: `Statement, ${label}`, amount: money(charges), issuedAt: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 3)).toISOString() };
       });
@@ -212,13 +212,16 @@ export const demoPeople = {
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
     }),
-  createCustomer: (input: { name: string; email: string; phone: string }) =>
+  /** Admin/staff may create a customer for a reseller (`resellerId`), e.g. for that reseller's eSIM; others always create their own. */
+  createCustomer: (input: { name: string; email: string; phone: string; resellerId?: string | null }) =>
     write((): Customer => {
-      const c = authorize(["customers", "sell_esim"], "manage");
+      const c = authorize(["customers", "sell_esim", "esims"], "manage");
       if (!input.name.trim()) throw new ApiError(400, "NAME_REQUIRED", "Enter the customer's name.");
-      const x = { id: `c${++c.s.seq}`, name: input.name.trim(), email: input.email.trim(), phone: input.phone.trim(), resellerId: c.resellerId, createdAt: nowIso() };
+      const owner = c.tenant && input.resellerId !== undefined ? input.resellerId : c.resellerId;
+      if (owner && !c.s.resellers.some((r) => r.id === owner)) throw new ApiError(404, "NOT_FOUND");
+      const x = { id: `c${++c.s.seq}`, name: input.name.trim(), email: input.email.trim(), phone: input.phone.trim(), resellerId: owner, createdAt: nowIso() };
       c.s.customers.push(x);
-      return { ...x, resellerName: c.resellerId ? (c.s.resellers.find((r) => r.id === c.resellerId)?.companyName ?? null) : null, esimCount: 0 };
+      return { ...x, resellerName: owner ? (c.s.resellers.find((r) => r.id === owner)?.companyName ?? null) : null, esimCount: 0 };
     }),
 
   // ------------------------------------------------------------- assistants

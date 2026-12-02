@@ -1,27 +1,31 @@
 "use client";
 
-import Link from "next/link";
 import type { Column } from "./data-table";
+import { EsimNameCell, LastSeenText } from "./esim-name";
 import { StatusChip } from "./status-chip";
 import { UsageBar } from "./usage";
-import { formatDate, formatRelative } from "@/lib/platform/dates";
+import { formatDate } from "@/lib/platform/dates";
+import { currentPackage, esimDisplayName } from "@/lib/platform/esim-rules";
 import { esimStatus, installStatus, PLAN_STATE } from "@/lib/platform/status";
 import type { Esim } from "@/lib/platform/types";
 import { isLive } from "@/lib/platform/plan-state";
 import { formatBytes, formatPlanData } from "@/lib/platform/units";
+import { currentLang, localizeName, tr, useI18n } from "@/lib/i18n";
+
+/** "5 min ago" in the interface language. */
+function Ago({ iso }: { iso: string | null }) {
+  const { relative } = useI18n();
+  return <span className="text-fg-2">{iso ? relative(iso, new Date()) : "—"}</span>;
+}
 
 /** eSIM list columns (spec 8.2); `reseller` only for admin/staff. */
 export function esimColumns({ reseller }: { reseller: boolean }): Column<Esim>[] {
   return [
     {
-      id: "iccid",
-      header: "ICCID",
-      cell: (e) => (
-        <Link href={`/esim/esims/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="font-mono text-small tabular hover:text-primary">
-          {e.iccid}
-        </Link>
-      ),
-      sortValue: (e) => e.iccid,
+      id: "esim",
+      header: "eSIM",
+      cell: (e) => <EsimNameCell e={e} href={`/esim/esims/${e.id}`} className="max-w-64" />,
+      sortValue: (e) => esimDisplayName(e).toLowerCase(),
       hideable: false,
     },
     { id: "status", header: "Status", cell: (e) => <StatusChip status={esimStatus(e.status, e.suspendedBy)} />, sortValue: (e) => e.status },
@@ -30,20 +34,20 @@ export function esimColumns({ reseller }: { reseller: boolean }): Column<Esim>[]
       id: "plan",
       header: "Current package",
       cell: (e) => {
-        const live = e.plans.filter((p) => isLive(p.state));
-        const p = live[0] ?? e.plans[0];
+        const p = currentPackage(e.plans);
         if (!p) return <span className="text-fg-3">—</span>;
+        const live = e.plans.filter((x) => isLive(x.state)).length;
         return (
           <span className="flex flex-col gap-1">
             <span className="text-body">
-              {p.name}
-              {live.length > 1 ? <span className="text-fg-3"> +{live.length - 1}</span> : null}
+              {localizeName(currentLang(), p.name)}
+              {live > 1 ? <span className="text-fg-3"> +{live - 1}</span> : null}
             </span>
             {p.state !== "active" ? <StatusChip status={PLAN_STATE[p.state]} className="h-5 self-start text-[11px]" /> : null}
           </span>
         );
       },
-      sortValue: (e) => e.plans[0]?.name ?? "",
+      sortValue: (e) => currentPackage(e.plans)?.name ?? "",
     },
     {
       id: "usage",
@@ -52,7 +56,7 @@ export function esimColumns({ reseller }: { reseller: boolean }): Column<Esim>[]
         e.limitBytes ? (
           <span className="flex w-32 flex-col gap-1.5">
             <span className="text-small text-fg-2 tabular">
-              {formatBytes(e.usedBytes)} of {formatPlanData(e.limitBytes)}
+              {tr("{used} of {limit}", { used: formatBytes(e.usedBytes), limit: formatPlanData(e.limitBytes) })}
             </span>
             <UsageBar used={e.usedBytes} limit={e.limitBytes} />
           </span>
@@ -62,8 +66,9 @@ export function esimColumns({ reseller }: { reseller: boolean }): Column<Esim>[]
       sortValue: (e) => (e.limitBytes ? e.usedBytes / e.limitBytes : -1),
     },
     { id: "expiry", header: "Expires", cell: (e) => formatDate(e.expiresAt), sortValue: (e) => e.expiresAt ?? "", defaultHidden: true },
-    { id: "customer", header: "Customer", cell: (e) => e.customerName ?? <span className="text-fg-3">—</span>, sortValue: (e) => e.customerName ?? "", className: "whitespace-normal min-w-28" },
-    ...(reseller ? [{ id: "reseller", header: "Reseller", cell: (e: Esim) => e.resellerName ?? <span className="text-fg-2">Direct</span>, sortValue: (e: Esim) => e.resellerName ?? "" }] : []),
-    { id: "activity", header: "Last activity", cell: (e) => <span className="text-fg-2">{formatRelative(e.lastActivityAt)}</span>, sortValue: (e) => e.lastActivityAt ?? "", defaultHidden: true },
+    { id: "customer", header: "Customer", cell: (e) => e.customerName ?? <span className="text-fg-3">—</span>, sortValue: (e) => e.customerName ?? "", className: "whitespace-normal min-w-28", defaultHidden: true },
+    ...(reseller ? [{ id: "reseller", header: "Reseller", cell: (e: Esim) => e.resellerName ?? <span className="text-fg-2">{tr("Direct")}</span>, sortValue: (e: Esim) => e.resellerName ?? "" }] : []),
+    { id: "lastSeen", header: "Last seen", cell: (e) => <LastSeenText seen={e.lastSeen} className="text-small" />, sortValue: (e) => e.lastSeen?.at ?? "", defaultHidden: true, className: "max-w-56" },
+    { id: "activity", header: "Last activity", cell: (e) => <Ago iso={e.lastActivityAt} />, sortValue: (e) => e.lastActivityAt ?? "", defaultHidden: true },
   ];
 }

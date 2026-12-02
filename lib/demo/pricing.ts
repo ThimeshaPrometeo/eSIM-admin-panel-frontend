@@ -6,8 +6,9 @@
  * The most specific discount wins (reseller + plan over reseller only).
  * Direct sales are charged to the house wallet at supplier cost; the customer
  * price shown to admins uses the retail markup (Q-DIRECT). Unpriced networks
- * are never priced. Holds: plan data × the buyer's highest price among the
- * zone's networks, unless the plan has a hold override.
+ * are never priced. Nothing is reserved: usage is taken from the buyer's
+ * prepaid credit as it is reported (./billing). The expected cost of a
+ * package is its data × the buyer's typical (median) price in the zone.
  */
 import { isPriced, type Network } from "@/lib/platform/coverage";
 import { BYTES } from "@/lib/platform/units";
@@ -65,10 +66,10 @@ export function planPerMbRange(s: DState, plan: DPlan, buyer: Buyer): PriceRange
   return range(zoneNetworks(plan.zoneId).map((n) => buyerPricePerMb(s, buyer, n, plan.id)).filter((x): x is number => x !== null));
 }
 
-export function holdFor(s: DState, plan: DPlan, buyer: Buyer): number {
-  if (plan.holdOverride !== null) return plan.holdOverride;
+/** A package's expected cost for the buyer: its data × their typical (median) price per MB in the zone. */
+export function expectedCostFor(s: DState, plan: DPlan, buyer: Buyer): number {
   const r = planPerMbRange(s, plan, buyer);
-  return r ? round2((plan.dataBytes / BYTES.MB) * r.max) : 0;
+  return r ? round2((plan.dataBytes / BYTES.MB) * r.typical) : 0;
 }
 
 export function round2(n: number) {

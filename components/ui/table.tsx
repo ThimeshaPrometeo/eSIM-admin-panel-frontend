@@ -1,3 +1,6 @@
+"use client";
+
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +21,8 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return <tr className={cn("group transition-colors duration-[180ms] hover:[&>td]:bg-surface-3/55 data-[state=selected]:[&>td]:bg-surface-3", className)} {...props} />;
 }
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+function TableHead({ className, children, ...props }: React.ComponentProps<"th">) {
+  const { tn } = useI18n();
   return (
     <th
       className={cn(
@@ -26,7 +30,9 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
         className,
       )}
       {...props}
-    />
+    >
+      {tn(children)}
+    </th>
   );
 }
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {

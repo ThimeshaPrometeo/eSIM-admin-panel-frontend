@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { countryFlag } from "@/lib/platform/coverage";
-import { formatRelative } from "@/lib/platform/dates";
+import { useI18n, type T } from "@/lib/i18n";
 import type { LiveEvent } from "@/lib/platform/types";
 import { cn } from "@/lib/utils";
 import { LiveGlobe } from "./three/lazy";
@@ -64,6 +64,7 @@ export function LiveGlobeCard({
   className?: string;
 }) {
   const now = useNow(5000);
+  const { t, country, relative, name } = useI18n();
   const [hover, setHover] = useState<string | null>(null);
   const [zoomReq, setZoomReq] = useState<{ id: number; action: "in" | "out" | "reset" } | undefined>(undefined);
   const zoom = (action: "in" | "out" | "reset") => setZoomReq((r) => ({ id: (r?.id ?? 0) + 1, action }));
@@ -102,19 +103,19 @@ export function LiveGlobeCard({
         "glass-card relative flex min-h-0 min-w-0 flex-col overflow-hidden p-0",
         className,
       )}
-      aria-label="Live activity"
+      aria-label={t("Live activity")}
     >
       <header className="relative z-10 flex items-center justify-between gap-2 px-3.5 pt-3">
         <h2 className="flex items-center gap-2 text-body font-semibold">
           <span className="si-live-dot !size-1.5" aria-hidden="true" />
-          Live
+          {t("Live")}
         </h2>
         <span className="text-[11px] text-fg-3 tabular" aria-live="off">
           {ago === null
             ? "…"
             : ago < 60
-              ? `Updated ${ago} s ago`
-              : `Updated ${Math.floor(ago / 60)} min ago`}
+              ? t("Updated {n} s ago", { n: ago })
+              : t("Updated {n} min ago", { n: Math.floor(ago / 60) })}
         </span>
       </header>
       <div className="relative min-h-[120px] flex-1">
@@ -158,18 +159,18 @@ export function LiveGlobeCard({
                   {format(values[hoverLabel]!)}
                 </span>
                 <span className="ml-2 text-[11px] text-fg-3">
-                  Click to focus
+                  {t("Click to focus")}
                 </span>
               </>
             ) : (
               <span className="ml-2 text-[11px] text-fg-3">
-                {selected ? "Show all to compare" : "No usage in this period"}
+                {t(selected ? "Show all to compare" : "No usage in this period")}
               </span>
             )}
           </div>
         ) : null}
-        <p className="pointer-events-none absolute bottom-2 left-3 text-[10px] text-fg-3">{selected ? "Click another country to switch" : "Click a country to focus"}</p>
-        <div className="glass-pop absolute bottom-1.5 right-2 z-10 flex items-center gap-0.5 rounded-full p-0.5" role="toolbar" aria-label="Globe zoom">
+        <p className="pointer-events-none absolute bottom-2 left-3 text-[10px] text-fg-3">{t(selected ? "Click another country to switch" : "Click a country to focus")}</p>
+        <div className="glass-pop absolute bottom-1.5 right-2 z-10 flex items-center gap-0.5 rounded-full p-0.5" role="toolbar" aria-label={t("Globe zoom")}>
           {(
             [
               ["in", "Zoom in", Plus],
@@ -181,8 +182,8 @@ export function LiveGlobeCard({
               key={action}
               type="button"
               onClick={() => zoom(action)}
-              aria-label={label}
-              title={label}
+              aria-label={t(label)}
+              title={t(label)}
               className="grid size-6 place-items-center rounded-full text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon className={action === "reset" ? "size-3" : "size-3.5"} strokeWidth={1.75} aria-hidden="true" />
@@ -207,7 +208,7 @@ export function LiveGlobeCard({
                 href={spotlight.href}
                 className="inline-flex shrink-0 items-center gap-0.5 rounded text-[11px] font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
               >
-                Usage
+                {t("Usage")}
                 <ArrowRight
                   className="size-3"
                   strokeWidth={2}
@@ -221,7 +222,7 @@ export function LiveGlobeCard({
               className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
             >
               <X className="size-3" strokeWidth={2} aria-hidden="true" />
-              Show all countries
+              {t("Show all countries")}
             </button>
           </div>
           <dl className="mt-1 grid grid-cols-4 gap-x-2 text-[11px]">
@@ -239,14 +240,14 @@ export function LiveGlobeCard({
               </div>
             ))}
             {!spotlight ? (
-              <dd className="col-span-4 h-[30px] text-fg-3">Loading…</dd>
+              <dd className="col-span-4 h-[30px] text-fg-3">{t("Loading…")}</dd>
             ) : null}
           </dl>
         </div>
       ) : (
         <ul
           className="relative z-10 flex flex-col gap-0.5 border-t border-border/60 px-3.5 py-2"
-          aria-label="Latest activity"
+          aria-label={t("Latest activity")}
         >
           {feed.map((e) => (
             <li
@@ -255,18 +256,34 @@ export function LiveGlobeCard({
             >
               <span aria-hidden="true">{countryFlag(e.iso2)}</span>
               <span className="min-w-0 flex-1 truncate text-fg-2">
-                <span className="text-fg">{e.country}</span> · {e.text}
+                <span className="text-fg">{country(e.iso2, e.country)}</span> · {eventText(e.text, t, name)}
               </span>
               <span className="shrink-0 text-fg-3 tabular">
-                {formatRelative(e.at, new Date(now))}
+                {relative(e.at, new Date(now))}
               </span>
             </li>
           ))}
           {live && live.length === 0 ? (
-            <li className="text-[11px] text-fg-3">No recent activity</li>
+            <li className="text-[11px] text-fg-3">{t("No recent activity")}</li>
           ) : null}
         </ul>
       )}
     </section>
   );
+}
+
+/**
+ * A live event's line from the API ("3GB package sold · Direct sale",
+ * "eSIM using data on Vodafone") in the interface language. Product and
+ * company names stay as they are.
+ */
+function eventText(text: string, t: T, name: (n: string) => string): string {
+  const using = /^eSIM using data on (.+)$/.exec(text);
+  if (using) return t("eSIM using data on {network}", { network: using[1]! });
+  const sold = /^(.+?) sold(?: · (.+))?$/.exec(text);
+  if (!sold) return text;
+  const size = /^(.+) package$/.exec(sold[1]!);
+  const what = size ? t("{size} package", { size: name(size[1]!) }) : name(sold[1]!);
+  const who = sold[2] ? ` · ${t(sold[2])}` : "";
+  return `${t("{what} sold", { what })}${who}`;
 }

@@ -9,14 +9,14 @@ import { catalogueApi } from "@/lib/api/catalogue";
 import { financeApi } from "@/lib/api/finance";
 import { peopleApi } from "@/lib/api/people";
 import { countryFlag } from "@/lib/platform/coverage";
-import { formatPerMb } from "@/lib/platform/money";
+import { formatMoney, formatPerMb } from "@/lib/platform/money";
 import type { SimulationLine } from "@/lib/platform/types";
 import { BYTES } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { GlassCard } from "./glass-card";
 
-const eur = (n: number) => `€${n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const pct = (n: number) => `${n.toLocaleString("en-GB", { maximumFractionDigits: 1 })}%`;
+const eur = (n: number) => formatMoney(n);
 
 /**
  * Pricing simulator (spec 8.32, admin): a reseller (or a direct sale), a
@@ -37,6 +37,8 @@ export function PricingSimulator({
   stacked?: boolean;
   className?: string;
 }) {
+  const { t, locale, country: countryName } = useI18n();
+  const pct = (n: number) => `${n.toLocaleString(locale, { maximumFractionDigits: 1 })}%`;
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
   const countries = useResource(() => catalogueApi.listCoverageCountries({ scope: "all" }), ["sim-countries"]);
   const [resellerId, setResellerId] = useState<string>(fixed ?? initial?.resellerId ?? "r1");
@@ -57,7 +59,7 @@ export function PricingSimulator({
         <div className="grid gap-3 sm:grid-cols-2">
           {!fixed ? (
             <label className="flex flex-col gap-1.5 text-small font-medium text-fg-2">
-              Reseller
+              {t("Reseller")}
               <Select value={resellerId} onValueChange={setResellerId}>
                 <SelectTrigger aria-label="Reseller">
                   <SelectValue />
@@ -74,7 +76,7 @@ export function PricingSimulator({
             </label>
           ) : null}
           <label className="flex flex-col gap-1.5 text-small font-medium text-fg-2">
-            Country
+            {t("Country")}
             <Select
               value={iso2}
               onValueChange={(v) => {
@@ -91,14 +93,14 @@ export function PricingSimulator({
                   .filter((c) => c.pricedCount > 0)
                   .map((c) => (
                     <SelectItem key={c.iso2} value={c.iso2}>
-                      {countryFlag(c.iso2)} {c.name}
+                      {countryFlag(c.iso2)} {countryName(c.iso2, c.name)}
                     </SelectItem>
                   ))}
               </SelectContent>
             </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-small font-medium text-fg-2">
-            Network
+            {t("Network")}
             <Select
               value={networkId}
               onValueChange={(v) => {
@@ -122,7 +124,7 @@ export function PricingSimulator({
             </Select>
           </label>
           <label className="flex flex-col gap-1.5 text-small font-medium text-fg-2">
-            Data
+            {t("Data")}
             <span className="flex gap-2">
               <Input aria-label="Data amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
               <Select value={unit} onValueChange={(u) => setUnit(u as "MB" | "GB")}>
@@ -144,11 +146,11 @@ export function PricingSimulator({
             <table className="w-full text-body">
               <thead>
                 <tr className="border-b border-border text-left text-small text-fg-2">
-                  <th className="px-3 py-2 font-medium">Network</th>
-                  <th className="px-3 py-2 text-right font-medium">Yesim cost</th>
-                  <th className="px-3 py-2 text-right font-medium">{data.direct ? "Retail price" : "Reseller price"}</th>
-                  <th className="px-3 py-2 text-right font-medium">Profit</th>
-                  <th className="px-3 py-2 text-right font-medium">Margin</th>
+                  <th className="px-3 py-2 font-medium">{t("Network")}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t("Yesim cost")}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t(data.direct ? "Retail price" : "Reseller price")}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t("Profit")}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t("Margin")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -173,48 +175,49 @@ export function PricingSimulator({
 
       <GlassCard className="flex flex-col gap-4">
         <div>
-          <h3 className="text-section font-semibold">The formula, in plain numbers</h3>
+          <h3 className="text-section font-semibold">{t("The formula, in plain numbers")}</h3>
           <p className="text-small text-fg-2">
-            {data?.buyer ?? ""}
-            {focus ? ` · ${focus.operator} (${focus.country})` : ""}
+            {data?.buyer ? t(data.buyer) : ""}
+            {focus ? ` · ${focus.operator} (${countryName(iso2, focus.country)})` : ""}
           </p>
         </div>
         {!focus ? (
-          <p className="text-body text-fg-3">Enter an amount of data.</p>
+          <p className="text-body text-fg-3">{t("Enter an amount of data.")}</p>
         ) : (
           <ol className="flex flex-col gap-3 text-body">
-            <Step n={1} label="Yesim cost">
-              {focus.mb.toLocaleString("en-GB", { maximumFractionDigits: 1 })} MB × {formatPerMb(focus.costPerMb)} per MB = <b className="tabular">{eur(focus.cost)}</b>
+            <Step n={1} label={t("Yesim cost")}>
+              {focus.mb.toLocaleString(locale, { maximumFractionDigits: 1 })} MB × {t("{price} per MB", { price: formatPerMb(focus.costPerMb) })} = <b className="tabular">{eur(focus.cost)}</b>
             </Step>
-            <Step n={2} label={data?.direct ? `Retail markup ${focus.markupPercent}%` : `Markup ${focus.markupPercent}%`}>
-              {eur(focus.cost)} × {(1 + focus.markupPercent / 100).toLocaleString("en-GB", { maximumFractionDigits: 4 })} = <b className="tabular">{eur(focus.beforeDiscount)}</b>
+            <Step n={2} label={t(data?.direct ? "Retail markup {n}%" : "Markup {n}%", { n: focus.markupPercent })}>
+              {eur(focus.cost)} × {(1 + focus.markupPercent / 100).toLocaleString(locale, { maximumFractionDigits: 4 })} = <b className="tabular">{eur(focus.beforeDiscount)}</b>
               <span className="text-fg-3"> (+{eur(focus.beforeDiscount - focus.cost)})</span>
             </Step>
-            <Step n={3} label={focus.discountPercent ? `Discount ${focus.discountPercent}%` : "No discount"}>
+            <Step n={3} label={focus.discountPercent ? t("Discount {n}%", { n: focus.discountPercent }) : t("No discount")}>
               {focus.discountPercent ? (
                 <>
-                  {eur(focus.beforeDiscount)} × {(1 - focus.discountPercent / 100).toLocaleString("en-GB", { maximumFractionDigits: 4 })} = <b className="tabular">{eur(focus.price)}</b>
+                  {eur(focus.beforeDiscount)} × {(1 - focus.discountPercent / 100).toLocaleString(locale, { maximumFractionDigits: 4 })} = <b className="tabular">{eur(focus.price)}</b>
                   <span className="text-fg-3"> (−{eur(focus.discountAmount)})</span>
                 </>
               ) : (
                 <>
-                  Price stays <b className="tabular">{eur(focus.price)}</b>
+                  {t("Price stays")} <b className="tabular">{eur(focus.price)}</b>
                 </>
               )}
             </Step>
-            <Step n={4} label={data?.direct ? "Customer pays" : "Reseller pays"} highlight>
+            <Step n={4} label={t(data?.direct ? "Customer pays" : "Reseller pays")} highlight>
               <b className="text-section tabular">{eur(focus.price)}</b>
-              <span className="text-fg-3"> · {formatPerMb(focus.price / Math.max(focus.mb, 1e-9))} per MB</span>
+              <span className="text-fg-3"> · {t("{price} per MB", { price: formatPerMb(focus.price / Math.max(focus.mb, 1e-9)) })}</span>
             </Step>
-            <Step n={5} label="Our profit">
+            <Step n={5} label={t("Our profit")}>
               {eur(focus.price)} − {eur(focus.cost)} = <b className="tabular text-accent">{eur(focus.profit)}</b>
-              <span className="text-fg-3"> · margin {pct(focus.marginPercent)} of the price</span>
+              <span className="text-fg-3"> · {t("margin {pct} of the price", { pct: pct(focus.marginPercent) })}</span>
             </Step>
           </ol>
         )}
         <p className="mt-auto text-small text-fg-3">
-          Price per MB = Yesim €/MB × (1 + markup) × (1 − discount). The same formula prices the price list, rates every usage charge and builds the statements and the profit
-          report. A template-specific discount, where one exists, replaces the reseller-wide discount used here.
+          {t(
+            "Price per MB = Yesim €/MB × (1 + markup) × (1 − discount). The same formula prices the price list, rates every usage charge and builds the statements and the profit report. A template-specific discount, where one exists, replaces the reseller-wide discount used here.",
+          )}
         </p>
       </GlassCard>
     </div>

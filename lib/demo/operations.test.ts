@@ -67,7 +67,8 @@ describe("operations", () => {
 
   it("every alert type is present, and rules can be added, changed and removed", async () => {
     const types = new Set((await demoOperations.listAlerts()).map((a) => a.type));
-    expect(types.size).toBe(10);
+    expect(types.size).toBe(11);
+    for (const t of ["credit_low", "credit_critical", "credit_stopped", "outstanding_balance"] as const) expect(types, t).toContain(t);
     const r = await demoOperations.createAlertRule({ thresholdPercent: 90, action: "notify", enabled: true });
     await expect(demoOperations.createAlertRule({ thresholdPercent: 90, action: "notify", enabled: true })).rejects.toMatchObject({ status: 409 });
     expect((await demoOperations.updateAlertRule(r.id, { thresholdPercent: 95, action: "notify", enabled: false })).thresholdPercent).toBe(95);

@@ -8,6 +8,7 @@ import { Field } from "@/components/ui/label";
 import { useAction } from "@/hooks/use-action";
 import { operationsApi } from "@/lib/api/operations";
 import { peopleApi } from "@/lib/api/people";
+import { useI18n } from "@/lib/i18n";
 import type { Customer } from "@/lib/platform/types";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -23,6 +24,7 @@ export function CustomerDialog({ open, customer, onOpenChange }: { open: boolean
 
 function CustomerForm({ customer, onDone }: { customer: Customer | null; onDone: () => void }) {
   const id = useId();
+  const { t } = useI18n();
   const [name, setName] = useState(customer?.name ?? "");
   const [email, setEmail] = useState(customer?.email ?? "");
   const [phone, setPhone] = useState(customer?.phone ?? "");
@@ -54,7 +56,7 @@ function CustomerForm({ customer, onDone }: { customer: Customer | null; onDone:
           disabled={!valid || pending}
           onClick={async () => {
             const input = { name, email, phone };
-            const r = await run(() => (customer ? operationsApi.updateCustomer(customer.id, input) : peopleApi.createCustomer(input)), { success: customer ? "Customer saved" : "Customer added" });
+            const r = await run(() => (customer ? operationsApi.updateCustomer(customer.id, input) : peopleApi.createCustomer(input)), { success: t(customer ? "Customer saved" : "Customer added") });
             if (r.ok) onDone();
           }}
         >

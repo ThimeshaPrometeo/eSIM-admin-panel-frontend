@@ -15,7 +15,6 @@ export function planToInput(p: Plan): TemplateInput {
     dataBytes: p.dataBytes,
     throttling: p.throttling,
     recurring: p.recurring,
-    holdOverride: p.holdOverride === null ? null : Number(p.holdOverride),
     status: p.status,
     allowedResellerIds: p.allowedResellerIds,
   };

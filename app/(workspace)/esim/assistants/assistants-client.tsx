@@ -19,7 +19,7 @@ import { useResource } from "@/hooks/use-resource";
 import { accountsApi } from "@/lib/api/accounts";
 import { peopleApi } from "@/lib/api/people";
 import { invitationToast } from "@/lib/platform/invitation-toast";
-import { formatRelative } from "@/lib/platform/dates";
+import { useI18n } from "@/lib/i18n";
 import { enabledCount, RESELLER_MATRIX, type Grants } from "@/lib/platform/permission-matrix";
 import { USER_STATUS } from "@/lib/platform/status-labels";
 import type { Assistant } from "@/lib/platform/types";
@@ -31,6 +31,7 @@ import type { Assistant } from "@/lib/platform/types";
  */
 export function AssistantsClient() {
   const { me, rules } = usePermission();
+  const { t, relative } = useI18n();
   const team = rules.canManageTeam(me);
   const [resellerId, setResellerId] = useState<string | null>(null);
   const { data, loading, error } = useResource(() => peopleApi.listAssistants({ resellerId }), [resellerId]);
@@ -67,7 +68,7 @@ export function AssistantsClient() {
               <span className="block h-full rounded-full bg-[var(--gradient-signature)]" style={{ width: `${(c.enabled / c.total) * 100}%` }} />
             </span>
             <span className="text-small text-fg-2 tabular">
-              {c.enabled} of {c.total} areas
+              {t("{enabled} of {total} areas", { enabled: c.enabled, total: c.total })}
             </span>
           </span>
         );
@@ -75,7 +76,7 @@ export function AssistantsClient() {
       sortValue: (a) => enabledCount(a.grants, RESELLER_MATRIX).enabled,
     },
     { id: "email", header: "Email", cell: (a) => <span className="text-fg-2">{a.email}</span>, sortValue: (a) => a.email, defaultHidden: true },
-    { id: "last", header: "Last sign-in", cell: (a) => <span className="text-fg-2">{a.lastSignInAt ? formatRelative(a.lastSignInAt) : "Never"}</span>, sortValue: (a) => a.lastSignInAt ?? "" },
+    { id: "last", header: "Last sign-in", cell: (a) => <span className="text-fg-2">{a.lastSignInAt ? relative(a.lastSignInAt, new Date()) : t("Never")}</span>, sortValue: (a) => a.lastSignInAt ?? "" },
     {
       id: "actions",
       header: "",
@@ -88,7 +89,7 @@ export function AssistantsClient() {
             {team ? "Permissions" : "View access"}
           </Button>
           {team && a.invited ? (
-            <Button variant="ghost" size="sm" onClick={() => run(() => accountsApi.resendInvitation(a.id)).then((r) => r.ok && invitationToast(r.result, `Invitation sent again to ${a.email}`))}>
+            <Button variant="ghost" size="sm" onClick={() => run(() => accountsApi.resendInvitation(a.id)).then((r) => r.ok && invitationToast(r.result, t("Invitation sent again to {email}", { email: a.email })))}>
               <Mail strokeWidth={1.5} />
               Resend invitation
             </Button>
@@ -143,14 +144,14 @@ export function AssistantsClient() {
       <ConfirmDialog
         open={!!toggling}
         onOpenChange={(o) => !o && setToggling(null)}
-        title={toggling?.status === "active" ? `Disable ${toggling?.fullName}?` : `Enable ${toggling?.fullName}?`}
+        title={t(toggling?.status === "active" ? "Disable {name}?" : "Enable {name}?", { name: toggling?.fullName ?? "" })}
         description={toggling?.status === "active" ? "They're signed out at once and can't sign in until enabled again." : "They can sign in again with the access they had."}
         confirmLabel={toggling?.status === "active" ? "Disable assistant" : "Enable assistant"}
         destructive={toggling?.status === "active"}
         requireReason={!team}
         onConfirm={async ({ reason }) => {
           const next = toggling!.status === "active" ? "disabled" : "active";
-          const r = await run(() => peopleApi.setAssistantStatus(toggling!.id, { status: next, reason }), { success: next === "disabled" ? "Assistant disabled" : "Assistant enabled" });
+          const r = await run(() => peopleApi.setAssistantStatus(toggling!.id, { status: next, reason }), { success: t(next === "disabled" ? "Assistant disabled" : "Assistant enabled") });
           if (r.ok) setToggling(null);
         }}
       />
@@ -162,12 +163,13 @@ function EditPermissions({ assistant, envelope, readOnly, onDone }: { assistant:
   const [grants, setGrants] = useState<Grants>(assistant.grants);
   const { run, pending } = useAction();
   const changed = JSON.stringify(grants) !== JSON.stringify(assistant.grants);
+  const { t } = useI18n();
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{readOnly ? `${assistant.fullName}'s access` : `What ${assistant.fullName} can do`}</DialogTitle>
+        <DialogTitle>{t(readOnly ? "{name}'s access" : "What {name} can do", { name: assistant.fullName })}</DialogTitle>
         <DialogDescription>
-          {readOnly ? `Set by ${assistant.resellerName}.` : "Manage turns View on; View off turns Manage off. Areas your account doesn't have are greyed out. Their own profile is always available."}
+          {readOnly ? t("Set by {name}.", { name: assistant.resellerName }) : "Manage turns View on; View off turns Manage off. Areas your account doesn't have are greyed out. Their own profile is always available."}
         </DialogDescription>
       </DialogHeader>
       <PermissionMatrix sections={RESELLER_MATRIX} value={grants} envelope={readOnly ? grants : envelope} onChange={setGrants} readOnly={readOnly} idPrefix={`pm-${assistant.id}`} />
@@ -179,7 +181,7 @@ function EditPermissions({ assistant, envelope, readOnly, onDone }: { assistant:
           <Button
             disabled={!changed || pending}
             onClick={async () => {
-              const r = await run(() => peopleApi.setAssistantPermissions(assistant.id, grants), { success: "Permissions saved", description: `${assistant.fullName} sees the change at their next page load.` });
+              const r = await run(() => peopleApi.setAssistantPermissions(assistant.id, grants), { success: t("Permissions saved"), description: t("{name} sees the change at their next page load.", { name: assistant.fullName }) });
               if (r.ok) onDone();
             }}
           >
@@ -198,6 +200,7 @@ function CreateAssistant({ envelope, onDone }: { envelope: Grants; onDone: () =>
   const [email, setEmail] = useState("");
   const [grants, setGrants] = useState<Grants>({ dashboard: "view", sell_esim: "manage", esims: "view", coverage: "view", price_lists: "view" });
   const { run, pending } = useAction();
+  const { t } = useI18n();
   const valid = fullName.trim().length >= 2 && /^[a-z0-9._-]{3,32}$/.test(username) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   return (
     <>
@@ -228,7 +231,7 @@ function CreateAssistant({ envelope, onDone }: { envelope: Grants; onDone: () =>
           onClick={async () => {
             const r = await run(() => peopleApi.createAssistant({ fullName, username, email, grants }));
             if (r.ok) {
-              invitationToast(r.result.invitation, `${r.result.fullName} added · invitation sent`);
+              invitationToast(r.result.invitation, t("{name} added · invitation sent", { name: r.result.fullName }));
               onDone();
             }
           }}

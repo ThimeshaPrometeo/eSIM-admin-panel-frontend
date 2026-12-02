@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { isPriced } from "@/lib/platform/coverage";
 import type { PlanState } from "@/lib/platform/status";
 import { NETWORK_BY_ID, zoneNetworks } from "./catalogue";
-import { available, planState, reserved } from "./derive";
-import { buyerPricePerMb, discountFor, holdFor, pricePerMb } from "./pricing";
+import { creditStatus, planState } from "./derive";
+import { buyerPricePerMb, discountFor, expectedCostFor, planPerMbRange, pricePerMb } from "./pricing";
 import { createSeed } from "./seed";
 
 const now = new Date("2026-11-23T06:00:00Z");
@@ -22,36 +22,36 @@ describe("demo seed", () => {
     expect(s.customers.length).toBe(60);
   });
 
-  it("keeps every wallet consistent: balance = ledger, never negative, available = balance − reserved", () => {
+  it("keeps every wallet consistent: credit = ledger (outstanding usage moves nothing), never negative", () => {
     for (const w of s.wallets) {
-      const ledger = s.ledger.filter((l) => l.walletId === w.id && l.type !== "hold" && l.type !== "hold_release");
+      const ledger = s.ledger.filter((l) => l.walletId === w.id && l.type !== "usage_outstanding");
       const sum = ledger.reduce((a, l) => a + l.amount, 0);
       expect(Math.abs(sum - w.balance)).toBeLessThan(0.02);
       expect(w.balance).toBeGreaterThanOrEqual(-0.005);
       expect(w.outstanding).toBeGreaterThanOrEqual(0);
-      expect(reserved(s, w.id)).toBeLessThanOrEqual(w.balance + 0.01);
       for (const l of ledger) expect(l.balanceAfter).toBeGreaterThanOrEqual(-0.01);
+      // outstanding = usage recorded after the stop, less what top-ups recovered
+      const owed = -s.ledger.filter((l) => l.walletId === w.id && l.type === "usage_outstanding").reduce((a, l) => a + l.amount, 0);
+      const recovered = -s.ledger.filter((l) => l.walletId === w.id && l.type === "outstanding_recovery").reduce((a, l) => a + l.amount, 0);
+      expect(w.outstanding, w.id).toBeCloseTo(owed - recovered, 2);
     }
   });
 
-  it("tells the wallet stories", () => {
+  it("tells the credit stories: r1 Critical, r3 Low, r5 Stopped with usage outstanding", () => {
     const w = (id: string) => s.wallets.find((x) => x.id === id)!;
-    expect(available(s, w("w-r1"))).toBeCloseTo(0.4, 1);
-    expect(s.holds.filter((h) => h.walletId === "w-r1" && h.status === "waiting").length).toBe(2);
-    expect(available(s, w("w-r3"))).toBeCloseTo(18, 0);
-    expect(w("w-r4").balance).toBeCloseTo(0, 1);
-    // the overrun beyond the hold, computed from the rated charges
-    const r5 = s.packages.find((p) => s.holds.find((h) => h.id === p.holdId)?.status === "exhausted")!;
-    const r5Hold = s.holds.find((h) => h.id === r5.holdId)!.amount;
-    expect(r5Hold).toBe(320); // Orange 50GB's hold override
-    expect(w("w-r5").outstanding).toBeCloseTo(r5.chargedFinal + r5.chargedEstimated - r5Hold, 2);
-    expect(w("w-r5").outstanding).toBeGreaterThan(10);
-    expect(s.topups.some((t) => t.resellerId === "r4" && t.status === "pending")).toBe(true);
+    expect(creditStatus(s, w("w-r1"))).toBe("critical");
+    expect(creditStatus(s, w("w-r3"))).toBe("low");
+    expect(creditStatus(s, w("w-r5"))).toBe("stopped");
+    expect(w("w-r4").balance).toBeCloseTo(120, 1);
+    expect(w("w-r5").balance).toBe(0);
+    expect(w("w-r5").outstanding).toBeCloseTo(14.4, 2);
+    expect(w("w-r5").stoppedAt).not.toBeNull();
+    expect(s.topups.some((t) => t.resellerId === "r5" && t.status === "pending")).toBe(true);
   });
 
   it("has every plan state", () => {
     const states = new Set<PlanState>(s.packages.map((p) => planState(s, p)));
-    for (const st of ["awaiting_funds", "blocked_no_funds", "blocked_hold_used_up", "blocked_by_admin", "pending_first_use", "active", "expired", "ended"] as PlanState[])
+    for (const st of ["stopped_no_credit", "blocked_by_admin", "pending_first_use", "active", "expired", "ended"] as PlanState[])
       expect(states, st).toContain(st);
   });
 
@@ -76,12 +76,11 @@ describe("demo seed", () => {
     expect(buyerPricePerMb(s, { kind: "reseller", resellerId: "r1" }, unpriced, null)).toBeNull();
   });
 
-  it("holds: plan data × the buyer's highest zone price, or the override", () => {
+  it("expected cost: plan data × the buyer's typical (median) zone price, never the dearest", () => {
     const it3 = s.plans.find((p) => p.id === "t-italy-5m")!;
-    const max = Math.max(...zoneNetworks(it3.zoneId).map((n) => n.costPerMb!));
-    // Italy 5 months: 10 GB × the Italy zone's dearest price × Blue Horizon's 15% markup
-    expect(holdFor(s, it3, { kind: "reseller", resellerId: "r2" })).toBeCloseTo(10240 * max * 1.15, 1);
-    const orange = s.plans.find((p) => p.id === "t-orange-50")!;
-    expect(holdFor(s, orange, { kind: "reseller", resellerId: "r2" })).toBe(320);
+    const r = planPerMbRange(s, it3, { kind: "reseller", resellerId: "r2" })!;
+    expect(expectedCostFor(s, it3, { kind: "reseller", resellerId: "r2" })).toBeCloseTo(10240 * r.typical, 1);
+    expect(r.typical).toBeLessThan(r.max);
+    expect(zoneNetworks(it3.zoneId).length).toBeGreaterThan(1);
   });
 });

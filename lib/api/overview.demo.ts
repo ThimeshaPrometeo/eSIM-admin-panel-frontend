@@ -10,8 +10,8 @@
  */
 import { forEachBookedLine, type BookedFilter } from "@/lib/demo/booked";
 import { CATALOGUE, NETWORK_BY_ID } from "@/lib/demo/catalogue";
-import { available, planState, walletOfReseller, walletSummary } from "@/lib/demo/derive";
-import type { DState } from "@/lib/demo/model";
+import { creditInfo, creditStatus, esimName, lastSeen, planState, walletOfReseller, walletSummary } from "@/lib/demo/derive";
+import type { DEsim, DState } from "@/lib/demo/model";
 import { forEachPackageDay, packageNetworks, round2 } from "@/lib/demo/rating";
 import { read } from "@/lib/demo/run";
 import { authorize, type Caller } from "@/lib/demo/session";
@@ -19,12 +19,13 @@ import { supplierBalance } from "@/lib/demo/supplier";
 import { addDays, dateInZone, daysBetween } from "@/lib/platform/dates";
 import { can } from "@/lib/platform/permissions";
 import { bucketOf, bucketsIn } from "@/lib/platform/period";
-import type { AttentionItem, LiveEvent, Overview, OverviewOptions, OverviewQuery, ResellerOverview, RunwayLevel, TenantOverview } from "@/lib/platform/types";
+import { DEFAULT_UNUSUAL_MULTIPLE, rankTop, topEsimStatus, unusualUsage } from "@/lib/platform/top-esims";
+import type { AttentionItem, LiveEvent, Overview, OverviewOptions, OverviewQuery, ResellerOverview, RunwayLevel, TenantOverview, TenantTopEsim, ResellerTopEsim, TopEsimBase, TopEsims } from "@/lib/platform/types";
 
 const MB = 1048576;
 /**
  * The Yesim runway uses the average cost of the last 7 final days: today and
- * yesterday are estimated at the zone's highest price and would overstate the pace.
+ * yesterday are only estimated (provisional prices) and today is a part day.
  */
 const PACE_DAYS = 7;
 /** Free-stock days use the same pace as the Inventory page: eSIMs sold in the last 30 days ÷ 30. */
@@ -41,15 +42,16 @@ export function runwayLevel(days: number | null, warn: number, critical: number)
 const margin = (revenue: number, cost: number) => (revenue > 0 ? ((revenue - cost) / revenue) * 100 : 0);
 const trend = (value: number, previous: number | null) => ({ value, previous });
 
-type Acc = { mb: number; revenue: number; cost: number; charged: number; esims: Set<string> };
-const acc = (): Acc => ({ mb: 0, revenue: 0, cost: 0, charged: 0, esims: new Set() });
-type Line = { mb: number; booked: number; cost: number; charged: number; esimId: string };
+type Acc = { mb: number; revenue: number; cost: number; charged: number; esims: Set<string>; estimated: boolean };
+const acc = (): Acc => ({ mb: 0, revenue: 0, cost: 0, charged: 0, esims: new Set(), estimated: false });
+type Line = { mb: number; booked: number; cost: number; charged: number; esimId: string; estimated: boolean };
 function add(a: Acc, l: Line) {
   a.mb += l.mb;
   a.revenue += l.booked;
   a.cost += l.cost;
   a.charged += l.charged;
   a.esims.add(l.esimId);
+  if (l.estimated) a.estimated = true;
 }
 function bump<K>(m: Map<K, Acc>, k: K, l: Line) {
   const a = m.get(k) ?? acc();
@@ -74,6 +76,9 @@ function collect(s: DState, q: OverviewQuery, filter: BookedFilter) {
   const byOwnerPrev = new Map<string, Acc>();
   const byPlan = new Map<string, Acc>();
   const byCustomer = new Map<string, Acc>();
+  const byEsim = new Map<string, Acc>();
+  /** Data per eSIM per template ("esimId|planId"): the Unusual badge and each eSIM's main template. */
+  const byEsimPlan = new Map<string, number>();
   const customerOf = new Map(s.esims.map((e) => [e.id, e.customerId]));
 
   forEachBookedLine(
@@ -96,6 +101,9 @@ function collect(s: DState, q: OverviewQuery, filter: BookedFilter) {
       bump(byNetwork, l.networkId, l);
       bump(byOwner, ownerKey, l);
       bump(byPlan, p.planId, l);
+      bump(byEsim, l.esimId, l);
+      const ep = `${l.esimId}|${p.planId}`;
+      byEsimPlan.set(ep, (byEsimPlan.get(ep) ?? 0) + l.mb);
       const cust = customerOf.get(l.esimId);
       if (cust) bump(byCustomer, cust, l);
     },
@@ -103,14 +111,66 @@ function collect(s: DState, q: OverviewQuery, filter: BookedFilter) {
   );
   // previous buckets line up with the current ones by position
   const prevByIndex = prevBuckets.map((b) => prevSeries.get(b)!);
-  return { cur, est, prev, buckets, series, prevByIndex, byCountry, byNetwork, byOwner, byOwnerPrev, byPlan, byCustomer };
+  return { cur, est, prev, buckets, series, prevByIndex, byCountry, byNetwork, byOwner, byOwnerPrev, byPlan, byCustomer, byEsim, byEsimPlan };
 }
 
-/** Orders sold in the period (completed, or waiting for funds), per plan. */
+/**
+ * Top eSIMs (spec 8.1, 2026-12): the period's top 10 by data and by money in
+ * the scope and filters, each with its main template, last network, status
+ * and the "Unusual" badge (more than the Settings multiple × the median of
+ * eSIMs on the same template). `row` adds the viewer's money fields: admin/staff
+ * get the reseller, Yesim cost, revenue and profit; resellers their spend only.
+ */
+function topEsims<R extends TopEsimBase>(s: DState, d: ReturnType<typeof collect>, row: (base: TopEsimBase, a: Acc, e: DEsim) => R, money: (r: R) => number | null): TopEsims<R> {
+  const multiple = s.settings.unusualUsageMultiple ?? DEFAULT_UNUSUAL_MULTIPLE;
+  const perPlan = [...d.byEsimPlan].map(([k, mb]) => {
+    const [esimId, planId] = k.split("|") as [string, string];
+    return { esimId, planId, bytes: mb * MB };
+  });
+  const unusual = unusualUsage(perPlan, multiple);
+  const mainPlan = new Map<string, { planId: string; bytes: number }>();
+  for (const r of perPlan) {
+    const m = mainPlan.get(r.esimId);
+    if (!m || r.bytes > m.bytes) mainPlan.set(r.esimId, r);
+  }
+  const planName = (id: string) => s.plans.find((p) => p.id === id)?.name ?? id;
+  const esimById = new Map(s.esims.map((e) => [e.id, e]));
+  const rows: R[] = [];
+  for (const [esimId, a] of d.byEsim) {
+    const e = esimById.get(esimId);
+    if (!e) continue;
+    const name = esimName(s, e);
+    const planId = mainPlan.get(esimId)?.planId ?? "";
+    const u = unusual.get(esimId);
+    const base: TopEsimBase = {
+      esimId,
+      name,
+      iccidLast4: name.startsWith("eSIM ") ? null : e.iccid.slice(-4),
+      planId,
+      templateName: planName(planId),
+      lastSeen: lastSeen(s, e),
+      bytes: a.mb * MB,
+      estimated: a.estimated,
+      // filled in below for the ranked rows only
+      status: "inactive",
+      unusual: u ? { times: u.times, medianBytes: u.medianBytes, peers: u.peers, templateName: planName(u.planId) } : null,
+    };
+    rows.push(row(base, a, e));
+  }
+  const byData = rankTop(rows, (r) => r.bytes);
+  const byMoney = rows.some((r) => money(r) !== null) ? rankTop(rows, (r) => money(r) ?? 0) : [];
+  for (const r of new Set([...byData, ...byMoney])) {
+    const states = s.packages.filter((p) => p.esimId === r.esimId).map((p) => planState(s, p));
+    r.status = topEsimStatus(esimById.get(r.esimId)!.status, states);
+  }
+  return { byData, byMoney, unusualMultiple: multiple };
+}
+
+/** Orders sold in the period (completed), per plan. */
 function soldPerPlan(s: DState, q: OverviewQuery, scope: string | null | undefined) {
   const sold = new Map<string, number>();
   for (const o of s.orders) {
-    if (o.status !== "completed" && o.status !== "awaiting_funds") continue;
+    if (o.status !== "completed") continue;
     if (scope !== undefined && scope !== null && (scope === "direct" ? o.resellerId !== null : o.resellerId !== scope)) continue;
     if (q.planId && o.planId !== q.planId) continue;
     const d = dateInZone(new Date(o.createdAt));
@@ -165,7 +225,7 @@ function liveEvents(s: DState, scope: string | null | undefined, tenant: boolean
   const now = Date.now();
   const events: LiveEvent[] = [];
   for (const o of s.orders) {
-    if ((o.status !== "completed" && o.status !== "awaiting_funds") || !ownerOk(o.resellerId) || !o.packageId) continue;
+    if (o.status !== "completed" || !ownerOk(o.resellerId) || !o.packageId) continue;
     if (Date.parse(o.createdAt) > now) continue;
     const net = NETWORK_BY_ID.get(pkg.get(o.packageId)?.networkId ?? "");
     if (!net) continue;
@@ -188,18 +248,6 @@ function liveEvents(s: DState, scope: string | null | undefined, tenant: boolean
   return events.filter((e) => keep.has(e));
 }
 
-/** Plans waiting for funds or blocked, in scope. */
-function plansNeedingFunds(s: DState, scope: string | null | undefined) {
-  let n = 0;
-  for (const p of s.packages) {
-    const owner = s.esims.find((e) => e.id === p.esimId)?.resellerId ?? null;
-    if (scope && (scope === "direct" ? owner !== null : owner !== scope)) continue;
-    const st = planState(s, p);
-    if (st === "awaiting_funds" || st.startsWith("blocked")) n++;
-  }
-  return n;
-}
-
 function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
   const s = c.s;
   const money = can(c.me.permissions, "profit_reports");
@@ -214,7 +262,7 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
   const paceFrom = addDays(today, -(PACE_DAYS + 1));
   const paceTo = addDays(today, -2);
   let paceCost = 0;
-  // final lines only (a late report's day stays estimated, at the zone's highest price)
+  // final lines only (a late report's day stays estimated, at a provisional price)
   let paceDays = new Set<string>();
   forEachPackageDay(s, (_p, d, lines) => lines.forEach((l) => {
     if (l.estimated) return;
@@ -241,7 +289,21 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
     .reduce((a, [, days]) => a + days.length, 0);
   const attention: AttentionItem[] = [
     { key: "topups" as const, label: "Top-up requests to approve", count: s.topups.filter((t) => t.status === "pending" && inScope(t.resellerId)).length, href: "/esim/topup-requests", tone: "warning" as const },
-    { key: "plans_waiting" as const, label: "Packages awaiting funds or blocked", count: plansNeedingFunds(s, scope), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
+    {
+      key: "credit_stopped" as const,
+      label: "Resellers stopped: no credit",
+      count: s.resellers.filter((r) => r.status === "active" && inScope(r.id) && creditStatus(s, walletOfReseller(s, r.id)) === "stopped").length,
+      href: "/esim/resellers?tab=credit&status=stopped",
+      tone: "danger" as const,
+      detail: "eSIMs stopped, sales blocked",
+    },
+    {
+      key: "credit_low" as const,
+      label: "Resellers with low credit",
+      count: s.resellers.filter((r) => r.status === "active" && inScope(r.id) && ["low", "critical"].includes(creditStatus(s, walletOfReseller(s, r.id)))).length,
+      href: "/esim/resellers?tab=credit",
+      tone: "warning" as const,
+    },
     { key: "orders_checking" as const, label: "Orders being verified", count: s.orders.filter((o) => o.status === "needs_check" && inScope(o.resellerId)).length, href: "/esim/orders?status=needs_check", tone: "info" as const },
     {
       key: "low_stock" as const,
@@ -277,7 +339,7 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
             profit: round2(round2(a.revenue) - round2(a.cost)),
             marginPercent: margin(a.revenue, a.cost),
             trend: q.compare && pa && pa.revenue > 0 ? (a.revenue - pa.revenue) / pa.revenue : null,
-            available: Number(w.available),
+            credit: Number(w.credit),
             outstanding: id === "direct" ? null : Number(w.outstanding),
           };
         })
@@ -344,6 +406,18 @@ function tenantOverview(c: Caller, q: OverviewQuery): TenantOverview {
       .sort((a, b) => b.bytes - a.bytes),
     resellers,
     plans,
+    topEsims: topEsims(
+      s,
+      d,
+      (base, a, e): TenantTopEsim => ({
+        ...base,
+        resellerName: e.resellerId ? (s.resellers.find((r) => r.id === e.resellerId)?.companyName ?? e.resellerId) : "Direct sales",
+        cost: money ? round2(a.cost) : 0,
+        revenue: money ? round2(a.revenue) : null,
+        profit: money ? round2(round2(a.revenue) - round2(a.cost)) : null,
+      }),
+      (r) => (money ? r.cost : null),
+    ),
     // the whole tenant: switching reseller doesn't empty the other lists
     options: filterOptions(s, null),
     live: liveEvents(s, scope, true),
@@ -359,26 +433,19 @@ function resellerOverview(c: Caller, q: OverviewQuery): ResellerOverview {
   const cmp = <T,>(v: T) => (q.compare ? v : null);
   const w = walletOfReseller(s, rid);
   const summary = walletSummary(s, w);
-  const today = s.seededOn;
-  // the last 7 final days (estimated days are priced provisionally, at the zone's highest price)
-  let paceSpend = 0;
-  const spendDays = new Set<string>();
-  forEachBookedLine(s, (l) => {
-    if (l.estimated) return;
-    paceSpend += l.charged;
-    spendDays.add(l.date);
-  }, { resellerId: rid, from: addDays(today, -(PACE_DAYS + 1)), to: addDays(today, -2) });
-  const avgDailySpend = paceSpend / Math.max(1, spendDays.size);
-  const avail = available(s, w);
-  const runwayDays = avgDailySpend > 0 ? avail / avgDailySpend : null;
+  // the wallet's credit and "about N days left" (average daily usage of the last 7 days), as on the wallet page
+  const info = creditInfo(s, w);
+  const credit = Number(info.credit);
+  const avgDailySpend = Number(info.avgDailySpend);
+  const runwayDays = info.daysLeft;
   const outstanding = Number(summary.outstanding);
-  const level: RunwayLevel = avail <= 0 || outstanding > 0 ? "critical" : avail < w.lowThreshold ? "warning" : "ok";
+  const level: RunwayLevel = info.creditStatus === "stopped" || info.creditStatus === "critical" ? "critical" : info.creditStatus === "low" ? "warning" : "ok";
 
   const pendingTopups = s.topups.filter((t) => t.resellerId === rid && t.status === "pending").length;
   const attention: AttentionItem[] = [
-    { key: "plans_waiting" as const, label: "Packages awaiting funds or blocked", count: plansNeedingFunds(s, rid), href: "/esim/esims?planState=needs_funds", tone: "warning" as const },
+    { key: "credit_stopped" as const, label: "Your eSIMs are stopped: no credit", count: info.creditStatus === "stopped" ? 1 : 0, href: "/esim/wallet", tone: "danger" as const, detail: `€${credit.toFixed(2)} credit` },
     { key: "outstanding" as const, label: "Outstanding amount to pay", count: outstanding > 0 ? 1 : 0, href: "/esim/wallet", tone: "danger" as const, detail: outstanding > 0 ? `€${outstanding.toFixed(2)}` : undefined },
-    { key: "low_balance" as const, label: "Available balance is low", count: avail < w.lowThreshold ? 1 : 0, href: "/esim/wallet", tone: avail <= 0 ? ("danger" as const) : ("warning" as const), detail: `€${avail.toFixed(2)} available` },
+    { key: "credit_low" as const, label: info.creditStatus === "critical" ? "Credit is critical" : "Credit is low", count: info.creditStatus === "low" || info.creditStatus === "critical" ? 1 : 0, href: "/esim/wallet", tone: info.creditStatus === "critical" ? ("danger" as const) : ("warning" as const), detail: `€${credit.toFixed(2)} credit` },
     { key: "topups" as const, label: "Top-up waiting for approval", count: pendingTopups, href: "/esim/wallet", tone: "info" as const },
   ].filter((a) => a.count > 0);
 
@@ -395,7 +462,7 @@ function resellerOverview(c: Caller, q: OverviewQuery): ResellerOverview {
       activeEsims: trend(d.cur.esims.size, cmp(d.prev.esims.size)),
       estimatedSpend: round2(d.est.charged),
       customers: s.customers.filter((x) => x.resellerId === rid).length,
-      wallet: { available: round2(avail), outstanding, avgDailySpend: round2(avgDailySpend), runwayDays, level, lowThreshold: w.lowThreshold },
+      wallet: { credit: round2(credit), outstanding, avgDailySpend: round2(avgDailySpend), runwayDays, level, creditStatus: info.creditStatus, stoppedAt: info.stoppedAt },
     },
     series: d.buckets.map((b, i) => {
       const x = d.series.get(b)!;
@@ -419,6 +486,7 @@ function resellerOverview(c: Caller, q: OverviewQuery): ResellerOverview {
       .map(([id, a]) => ({ id, name: s.customers.find((x) => x.id === id)?.name ?? "Customer", esims: esimsOfCustomer.get(id) ?? a.esims.size, spend: round2(a.charged), bytes: a.mb * MB }))
       .sort((a, b) => b.spend - a.spend)
       .slice(0, 10),
+    topEsims: topEsims(s, d, (base, a): ResellerTopEsim => ({ ...base, spend: round2(a.charged) }), (r) => r.spend),
     options: filterOptions(s, rid),
     live: liveEvents(s, rid, false),
     signalCountries: signalCountries(s, rid),

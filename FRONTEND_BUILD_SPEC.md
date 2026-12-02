@@ -54,25 +54,41 @@ open question and design the demo data around the most likely shape.
   most specific discount wins. Direct sales use a tenant-level retail markup.
 - A package's real cost **depends on the network the phone uses**, so package templates show a **price range plus a typical
   (median) price**, always in the viewer's own prices.
-- **Holds.** When a package is assigned to an eSIM, a **hold** reserves the package's maximum possible cost
-  from the wallet (default: package data × highest reseller price among the zone's networks; admins may set a
-  smaller hold per template). Usage is charged from the hold; whatever is left is released when the package
-  ends. Each renewal of a recurring template takes a new hold.
-- **Zero balance.** Packages can be assigned even when the wallet can't cover the hold:
-  - assigning a package to an existing eSIM creates it as **Awaiting funds** (it does not start yet);
-  - selling a new eSIM without enough funds only allows **On first use** activation; the package is assigned
-    and immediately **Blocked** until funded.
-  - After a top-up, waiting packages are funded **oldest first, skipping to the next one that fits**, and
-    unblock automatically. Unfunded packages are cancelled after a configurable number of days (default 30).
-- **Hold used up.** When a package's charged cost reaches its hold, the package is **blocked** until a new hold
-  can be funded.
-- **Outstanding amount.** Usage the wallet could not cover (rare: rounding or a price rise) becomes an
-  outstanding amount on the reseller. While it exists, **new package orders are refused** and the next top-up
-  pays it first. **No wallet can ever go negative**, including the house wallet.
+- **Prepaid credit, no reserves (decided 2026-12-02, replaces holds).** Each reseller's wallet is **prepaid
+  credit**: whatever they pay becomes credit, and **all their eSIMs use data from it**. Nothing is reserved when
+  a package is sold or renewed. The wallet shows one main number, **Credit (€)**, with **"about N days left at
+  current usage"** (credit above the stop threshold ÷ the average daily usage charge of the last 7 days).
+  Top-ups (reseller request → admin approval, or an admin's manual credit) add credit.
+- **Usage charges** (estimated, then final overnight) are **taken from the credit** as they are reported. The
+  transaction list shows **usage charges per eSIM per day** (Estimated / Final), top-ups and adjustments. The
+  credit never goes below €0.
+- **When the credit runs out** (credit ≤ the **stop threshold**, a setting, default **€0**):
+  - **all** of that wallet's eSIMs stop using data: their running packages show **"Stopped: no credit"**, and
+    recurring renewals of their eSIMs **pause**;
+  - **new sales and new packages are blocked** with a clear message and a **"Request top-up"** link;
+  - usage the supplier reports **after the stop** (reporting delay), or the part of a charge the credit could
+    not cover, is recorded as an **outstanding amount** and is **taken first from the next top-up**;
+  - once a top-up (or an admin credit) brings the credit back **above the threshold** with nothing
+    outstanding, **everything resumes automatically**: stopped packages continue and paused renewals proceed.
+  - Each stop and resume appears in the **eSIM activity**, the **reseller's history** and the **audit log**.
+- **Credit alerts.** Status per wallet: **OK / Low / Critical / Stopped**. **Low** at **25%** of the last top-up
+  and **Critical** at **10%** (settings), **Stopped** at the stop threshold. Each level alerts the reseller (in
+  the app and by email) and the admins, once per level; recovering resolves the alerts. The reseller's dashboard
+  shows a banner when Low, Critical or Stopped; the admin's "Needs attention" shows **"Resellers with low
+  credit"** and **"Resellers stopped: no credit"**; Reseller management has a **Credit alerts** tab (8.15).
+- **Direct sales: the house wallet** follows the same rule: when it runs out, direct-sale eSIMs stop and direct
+  sales are blocked until an admin adds credit; the same alerts go to admins.
+- **Expected cost.** A package's expected cost is its data at the viewer's **typical (median)** price in the
+  zone (or in the chosen destination). It is shown when selling and recorded on the order; it is not reserved.
 - **Estimated, then final.** Every 15 minutes usage is charged provisionally (**Estimated**). Each night the
   supplier's per-network report re-prices the previous day exactly (**Final**). If the report is late, charges
   stay Estimated; admins are alerted after 2 days.
-- **No refunds.** A failed or unclear sale only releases a hold; no money moved.
+- **Provisional price (2026-12-01).** Estimated usage is priced at the **eSIM's last known network** (its most
+  recent network, as "Last seen" shows) when that network is in the template's zone and priced; otherwise at
+  the **zone's median price per GB**. It is **never** the zone's most expensive network. So estimated days cost
+  about what final days cost, with no single-day spikes. "How was this charged?" says which of the two priced
+  each estimated line.
+- **No refunds.** A failed or unclear sale charges nothing; no money moved.
 - **"Top-up" means topping up a reseller's wallet.**
 - **Supplier terms (2026-11-26).** What the code and the API call "plans" are the supplier's **prepaid package
   templates**: the UI says **"Package templates"** (resellers: **"My package templates"**). What runs on an
@@ -122,7 +138,7 @@ components/
     country-filter-list, coverage-panel, network-badges (4G/5G/VoLTE)
     three/ (globe, shader-background, scene helpers; client-only, lazy-loaded)
     motion/ (reveal, count-up, magnetic/glow button helpers)
-    price-range, hold-preview
+    price-range, credit-banner, credit-alerts-table
     confirm-dialog (type-to-confirm), reason-dialog (required reason)
     *-view.tsx (large page bodies), *-dialogs.tsx (create/edit/suspend/extend/top-up...)
 contexts/platform-context.tsx
@@ -169,18 +185,20 @@ proxy.ts
 - Tenant "Prometeo", currency EUR, time zone Asia/Colombo.
 - Users: 1 admin, 2 staff (roles Support and Finance), 6 resellers (each with a user), 3 assistants with
   different permission sets.
-- Resellers with different markups (15–40%) and some discounts (per reseller and per package template); one reseller with
-  an outstanding amount; one suspended reseller.
+- Resellers with different markups (15–40%) and some discounts (per reseller and per package template); their
+  credit shows every status: one **Low**, one **Critical**, one **Stopped** (credit ran out, usage after the stop
+  outstanding, a pending top-up that resumes it), the rest OK; one suspended reseller.
 - The account's 10 real package templates on its real zones (Italy, ENIGMA_LZ, and Orange for SP06), one Draft
-  and one Retired, several recurring, some with a hold override, the Italy zone with a large price spread
+  and one Retired, several recurring, the Italy zone with a large price spread
   (docs/demo-data.md).
-- About 120 eSIMs: active, suspended (by admin and by reseller), end of life; packages in every state (awaiting
-  funds, blocked: no funds, blocked: hold used up, pending first use, active, expired, ended); install
+- About 120 eSIMs: active, suspended (by admin and by reseller), end of life; packages in every state (stopped: no
+  credit, blocked by admin, pending first use, active, expired, ended); install
   statuses (not installed, Downloaded, Installed, Enable, Disable, and one unknown raw value).
 - 25 eSIMs belonging to **direct customers** (house wallet).
 - 90 days of daily usage per package and network: estimated charges for the last day, final before that, one
   day marked late.
-- Wallets with holds, ledger entries of every type, top-up requests (pending, approved, rejected), receipts
+- Wallets with prepaid credit, ledger entries of every type (usage per eSIM per day, usage recorded as
+  outstanding after a stop, top-ups, adjustments), top-up requests (pending, approved, rejected), receipts
   and monthly statements.
 - Alerts of every type, notifications, audit log entries, orders including one **Being verified**.
 - Inventory: free and assigned counts with 90-day history.
@@ -473,20 +491,42 @@ confirmation; some require a reason (stored in the audit log).
 
 - Toolbar: period (today, 7 days, 30 days, this month, this year, custom range) with grouping day/month/year;
   unit select MB/GB/TB for all usage charts; admins and staff also filter by reseller.
-- Stat row: total eSIMs, active eSIMs, data used in the period; resellers/assistants: available wallet
-  balance; admins: revenue in the period.
+- Stat row: total eSIMs, active eSIMs, data used in the period; resellers/assistants: **Credit** with "about N
+  days left"; admins: revenue in the period.
+- **Credit banner (resellers/assistants):** when their credit is Low, Critical or Stopped, a one-line banner
+  above the tiles says so, with "Request top-up" (2.1).
+- **Needs attention (admins/staff)** includes **"Resellers with low credit"** (Low or Critical) and **"Resellers
+  stopped: no credit"**, each opening Reseller management › Credit alerts filtered.
 - Charts: daily data usage (area); monthly usage (bar); eSIM status (donut: active, suspended, expired, plus
   in stock for admins); package templates sold; transactions over time (credits vs debits); top 10 eSIMs by usage
   (horizontal bar, click opens the eSIM); usage by country (bar); revenue and profit (needs
   `profit_reports`).
 - Every chart shows only data in the viewer's scope; estimated amounts are visibly marked.
+- **Top eSIMs (2026-12-01).** The bottom-right card has two tabs: **Top eSIMs** (default) and **Package mix**
+  (unchanged); it takes the bottom row's wide column. Top eSIMs:
+  - Switch **Data | Cost** (resellers/assistants: **Data | Spend**; staff without `profit_reports`: Data only).
+    Follows the dashboard period and filters (reseller, country, network, template) and ranks the **top 10**;
+    about 6 rows show at 1440×900 and the rest scroll inside the card. **View all** opens Usage with the same
+    period and filters, sorted the same way (`?sort=data|cost|charge`).
+  - Each row: rank; status dot (Active, Blocked, Suspended as a ring, Stopped: no credit; grey when nothing runs);
+    display name ("Customer · label", else "eSIM ••• <last 4>"); a second line with the last 4 ICCID digits
+    (when a name is shown), the reseller (admin/staff only) and the template that carried most of its data;
+    last network with flag, network name and relative time; data used in the period with a small bar; cost
+    (admin/staff: **Yesim cost**, with revenue and profit in a tooltip; resellers/assistants: **their spend**).
+    The whole row opens the eSIM page.
+  - **Unusual** badge when the eSIM's data in the period is **more than 3×** (Settings → Dashboard → "Unusual
+    usage above") the **median of eSIMs on the same template** in the same period and filters, counted only
+    when at least 3 eSIMs used that template. The tooltip gives the multiple, the template, the median and how
+    many eSIMs it was taken from.
+  - Resellers and assistants see only their own eSIMs and never Yesim cost or profit (not in the response
+    either). Backend: [backend-backlog.md](docs/backend-backlog.md) BB-55.
 
 ### 8.2 eSIM list
 
 - Columns: ICCID, status, install status, current package(s), data used/limit bar, expiry, customer, reseller
   (admin/staff only), last activity.
-- Filters: search (ICCID, customer), status, install status, package state (awaiting funds, blocked, active,
-  pending first use, expired), package template, country, reseller (admin/staff), customer.
+- Filters: search (ICCID, customer), status, install status, package state (active, pending first use,
+  stopped: no credit, blocked by admin, expired), package template, country, reseller (admin/staff), customer.
 - Export CSV.
 
 ### 8.3 eSIM detail
@@ -498,11 +538,12 @@ confirmation; some require a reason (stored in the audit log).
   each with copy buttons.
 - **PIN and PUK:** hidden behind "Show PIN and PUK"; loaded on request (read live by the backend, never
   stored); every reveal is audit-logged; available to every role that can view the eSIM.
-- **Packages on this eSIM** (an eSIM can have many): name, state (Awaiting funds, Blocked: no funds, Blocked:
-  hold used up, Pending first use, Active, Expired, Ended), activation type, start, expiry, data used/limit,
-  hold amount and used part, estimated vs final charges.
+- **Packages on this eSIM** (an eSIM can have many): name, state (Pending first use, Active, Stopped: no
+  credit, Blocked by admin, Expired, Ended), activation type, start, expiry, data used/limit, charged so far
+  (estimated vs final), paid from the owner's credit.
 - **Usage chart** for this eSIM with period and unit selects, plus a usage by country/network table.
-- **Activity timeline:** orders, status changes, install status changes, alerts.
+- **Activity timeline:** orders (with the expected cost), status changes, install status changes, alerts, and
+  each **"Stopped: no credit"** / **"Resumed: credit restored"** of the owner's wallet.
 - Actions per section 8.4.
 
 ### 8.4 eSIM actions and rules
@@ -526,31 +567,31 @@ eSIM, and only templates of its sponsor). Only **Available** templates are offer
 
 1. **Choose a package template.** Search by country or browse. Each card: name, zone and sponsor, recurring
    ("Monthly x 7"), data, validity days, countries ("Works in 30 countries", expandable with flags), **price
-   range + typical price per GB in the viewer's prices**, and the **hold amount** for this viewer. Resellers
-   can pick their own named templates (My package templates). A recurring template shows the **total
-   commitment** ("7 x 30 GB = 210 GB over about 7 months") and the **hold for the first package**; each renewal takes its
-   own hold when it starts.
+   range + typical price per GB in the viewer's prices**, and the **expected cost** of one package (data at the
+   typical price in the chosen destination or the zone). Resellers can pick their own named templates (My
+   package templates). A recurring template shows the **total commitment** ("7 x 30 GB = 210 GB over about 7
+   months"); each renewal is charged per MB from the credit like any package.
+   The page header shows **"Credit: €X · about N days left"** for the wallet the sale uses (the reseller's, or
+   the house wallet for a direct sale), with the credit banner when Low, Critical or Stopped.
 2. **Customer** (optional): pick an existing one or create inline (name, email, phone).
 3. **Activation:** Activate now / On first use (default) / On a set date (date-time picker).
-4. **Confirm:** price range, hold amount, available balance now and after the hold. Then:
-   - enough balance → "Sell eSIM" or "Assign package";
-   - not enough balance, new eSIM → only On first use allowed; message: "The eSIM is created and blocked until
-     your wallet covers the hold.";
-   - not enough balance, assign package → message: "The package waits as Awaiting funds and starts when your wallet
-     covers the hold.";
-   - outstanding amount on the reseller → selling is refused, showing the amount and a "Request top-up" link;
+4. **Confirm:** price range, **expected cost**, the credit and "about N days left". Nothing is reserved. Then:
+   - credit above the stop threshold → "Sell eSIM" or "Assign package";
+   - credit at or below the stop threshold (Stopped) → selling is **blocked**: "Your credit has run out. New
+     sales and packages are blocked until a top-up is approved." (with any outstanding amount) and a
+     **"Request top-up"** link (direct sales: "Add credit", for admins); the API answers `409 NO_CREDIT`;
    - daily sale limit reached → clear message.
 5. **Result:** Completed → the **eSIM card** with QR, activation code, SM-DP+ address, LPA string, and
    buttons to download the QR, email the QR and open the eSIM. **Being verified** (the supplier didn't
    answer) → "Don't sell again; we're checking with the supplier", with a link to the order. **Failed** →
-   the reason, and "No money was taken; the hold was released."
+   the reason, and "Nothing was charged."
 
 Generate an idempotency key per attempt and reuse it on retry; the confirm button is disabled while sending.
 
 ### 8.6 Orders
 
-- List: type (new eSIM, assign package, renewal), eSIM, package template, reseller, user, status (Pending, Completed, Being verified,
-  Failed), created.
+- List: type (new eSIM, assign package, renewal), eSIM, package template, reseller, user, expected cost, status
+  (Pending, Completed, Being verified, Failed, Cancelled), created.
 - Admin/staff resolve **Being verified** orders by entering the ICCID, which is checked against the supplier
   before the order completes.
 
@@ -568,7 +609,8 @@ Generate an idempotency key per attempt and reuse it on retry; the confirm butto
 ### 8.9 Alerts and rules
 
 - **Rules** (admin/staff manage): usage threshold % (e.g. 80, 100) with action Notify or Auto-suspend.
-- **Alert inbox:** usage thresholds, low stock, low wallet, house wallet low, orders being verified, usage on
+- **Alert inbox:** usage thresholds, low stock, credit low, credit critical, stopped: no credit (resellers and
+  the house wallet), outstanding amount, orders being verified, usage on
   a network with no price, late usage report, daily sale limit reached. Open/resolved. Resellers and
   assistants see alerts for their own eSIMs only, read only, in their own Alerts tab (decided 2026-11-23);
   they never edit rules.
@@ -587,7 +629,7 @@ Recurring, Priority, Cost (€). A sold item on an eSIM is a **package** ("Assig
 - **No action menus:** every change is made in place, with its impact shown before saving.
 - **List**, grouped by location zone (collapsible): Template name, eSIM sponsor, Location zone (links to the
   zone page), Countries (count, list on hover), Data, Valid (days), Recurring ("Monthly x 7"; "-" if not),
-  Throttling (rules on hover), Supplier cost per GB (range, admins only), Hold, Status, Active packages. No
+  Throttling (rules on hover), Supplier cost per GB (range, admins only), Typical package (data at the median network), Status, Active packages. No
   TADIG / MCC-MNC columns by default. Optional columns, off by default under **Columns**: Operators, TADIGs,
   MCC-MNC (count, full list on hover); the full lists are always on the template's Coverage tab and the zone
   page. Filters: status, sponsor, zone. **Search** finds templates by name and by any network in the
@@ -610,8 +652,8 @@ Recurring, Priority, Cost (€). A sold item on an eSIM is a **package** ("Assig
   4. Recurring: a switch; period (daily / weekly / monthly), every N periods, number of renewals (empty =
      until stopped, monthly only), "Carry over unused data". Plain summary, e.g. "Renews monthly, 7 times;
      unused data is not carried over."
-  5. Review: all values, the calculated default hold and an optional override, the price range per GB for
-     retail and each reseller, the status (Draft or Available) and which resellers may sell it. "Create
+  5. Review: all values, the typical supplier cost per package (median network; nothing is reserved), the
+     price range per GB for retail and each reseller, the status (Draft or Available) and which resellers may sell it. "Create
      template".
   - Saving goes through the supplier API when our token may (BB-40); otherwise (a setting) the wizard ends with
     a guide: "Create the template in the OCS portal (Prepaid package management) with these values, then press
@@ -624,22 +666,22 @@ Recurring, Priority, Cost (€). A sold item on an eSIM is a **package** ("Assig
   - Tabs: Overview, Coverage, Pricing, Packages, Settings.
   - **Overview cards**, each with its own Edit button (edit in place, Save / Cancel on the card):
     General (name; location zone, linking to the zone page — changing it opens a zone picker showing each
-    zone's price-range and hold difference; eSIM sponsor, read only; destination list, read only and only when
+    zone's price-range difference; eSIM sponsor, read only; destination list, read only and only when
     set, preserved on edit; priority; cost); Traffic (validity, data, hotspot; calls/SMS only when set);
     Throttling (thresholds as in the wizard); Recurring (when recurring: the summary sentence, a timeline of the
     N packages, the total commitment "7 x 30 GB = 210 GB over about 7 months", live counts — active, ended,
-    waiting for funds — a **Simulate** control (start date → each renewal's date and hold), and a **"Renewals:
+    paused: no credit — a **Simulate** control (start date → each renewal's date and expected cost), and a **"Renewals:
     running / paused"** switch for every package of this template, showing "affects 42 eSIMs across 3
-    resellers" and requiring a reason); Pricing summary (admin/staff: supplier cost range per GB, hold per
-    renewal, price range per reseller, and the expected revenue / Yesim cost / profit for the full commitment,
+    resellers" and requiring a reason); Pricing summary (admin/staff: supplier cost range per GB, typical
+    cost per renewal, price range per reseller, and the expected revenue / Yesim cost / profit for the full commitment,
     labelled **estimate**: one eSIM, all data used at the typical network, default markup).
   - **Before every save, the impact is shown**: "Applies to new packages only", "Hotspot change applies to 42
     active packages at their next charging cycle", "Turning recurring off stops future renewals for 42 eSIMs
     across 3 resellers". Whether a zone switch reaches packages already sold is BB-41 (assumed: new only).
   - Coverage tab: countries → networks grouped by country, with TADIG and MCC-MNC. Pricing tab: supplier cost per
     network and each reseller's price; the simulator pre-filled. Packages tab: assigned packages by state
-    (active, awaiting funds, renewing, ended); revenue and profit for admins. Settings tab: which resellers may
-    sell it, hold override.
+    (active, renewing, stopped: no credit, ended); revenue and profit for admins. Settings tab: which resellers
+    may sell it.
   - **Resellers and assistants** open a template they may assign from My package templates
     (`/esim/my-plans/templates/[id]`): the same page without supplier cost, markup, profit, IDs, settings or
     edit controls, in their own prices and with their own packages only.
@@ -647,13 +689,14 @@ Recurring, Priority, Cost (€). A sold item on an eSIM is a **package** ("Assig
 ### 8.10a Recurring packages (in scope, 2026-11-26)
 
 Assumed until confirmed (open-questions Q-RECURRING-RULES): a recurring template creates a new package each
-period, up to N times (N counts every package, the first included); each renewal needs a new hold under the
-same funding rules (blocked / awaiting funds if not covered, funding queue order). eSIM detail shows the
+period, up to N times (N counts every package, the first included); each renewal is charged per MB from the
+owner's credit like any package, and **renewals pause while the owner's credit is stopped** (shown "Paused: no
+credit"), proceeding by themselves after a top-up. eSIM detail shows the
 series timeline with "Month 2 of 7", the next renewal date and the renewals left ("5 renewals left" or "renews
 until stopped"); admins and the owning reseller can stop or resume future renewals for one eSIM. Admins can
 pause renewals for every package of a template (8.10, reason required); while paused, an eSIM's own resume is
 refused. The assign-package flow shows the total commitment ("7 x 30 GB = 210 GB over about 7 months") and the
-first hold. Orders show renewals as their own type.
+expected cost. Orders show renewals as their own type.
 
 ### 8.10b Location zones (admin/staff)
 
@@ -664,16 +707,8 @@ zones).
   price, price range per GB, templates using it (linked), status **In use / Unused**. Filters: sponsor,
   search, and unused zones can be hidden. "Build a zone" (admin).
 - **Zone page:** header (name, ID with copy, chips: sponsor, network profile, N countries, M networks, "K
-  without price"); summary cards: price range min / median / max per GB with a spread warning; **"Reserve per
-  package"** (based on the most expensive network in the zone): the 3 most expensive networks with their
-  €/GB, "Typical network: €X/GB (median) · Most expensive: €Y/GB", and a plain example for 1, 5, 10 or 30 GB
-  (default 5): "A 5 GB package reserves €238 from a reseller's wallet (25% markup), because we reserve enough
-  for the most expensive network. A typical 5 GB costs the reseller about €11." When the most expensive price
-  is above the spread threshold × the median, the card is marked **"High on this zone"** (amber) with two
-  buttons (admin): **"Set a reserve on templates"** (the zone's templates with their reserve, each opening its
-  Settings tab) and **"Build a zone without expensive networks"** (the builder pre-filled with this zone and
-  "exclude networks above €X/GB" set just above threshold × median, the networks above it left out);
-  otherwise one calm line, no buttons. The UI says **reserve**, never "hold" (the API keeps `hold`); templates using this zone (linked). A small map of its
+  without price"); summary cards: price range min / median / max per GB with a spread warning (removed
+  2026-12-02: the "Reserve per package" card, since nothing is reserved); templates using this zone (linked). A small map of its
   countries. The networks table grouped by country (collapsible; a single-country zone starts expanded): flag,
   country, country code, operator, TADIG, MCC-MNC ("+N" reveals all), supplier €/MB and €/GB, a **"Price for"**
   column (retail or one reseller), 4G/5G/VoLTE badges, the cheapest and most expensive network marked per
@@ -683,9 +718,9 @@ zones).
   zone" from the list and **"Build a new version"** from a zone page (pre-filled with its networks). Pick
   countries and networks with their prices visible; filters: sponsor, region search, technology (4G/5G),
   "exclude networks above €X/GB", "exclude networks without price". A live summary while choosing: countries,
-  networks, price range, the default hold for a sample data amount (e.g. 5 GB). Saving creates the zone (if our
+  networks, price range, the typical cost of a sample package (e.g. 5 GB, median network, default markup). Saving creates the zone (if our
   token may, BB-40), then offers **"Move templates to this zone"**: pick templates on the old zone, see each
-  one's price-range and hold change, confirm. The old zone shows as **Unused** once no template uses it.
+  one's price-range change, confirm. The old zone shows as **Unused** once no template uses it.
 - **Links everywhere:** zone names (templates list, template detail, coverage) open the zone page; template
   names on a zone page open the template.
 
@@ -728,13 +763,21 @@ zones).
 
 ### 8.15 Resellers (admin/staff)
 
-- List: company, status, markup (admins only), discount, wallet available/held, outstanding, eSIM count,
-  assistants count.
-- Detail tabs: Overview (stats, usage chart), eSIMs, Customers, Wallet and ledger, Discounts, Assistants,
-  Documents, Audit trail.
+- Tabs **Resellers** and **Credit alerts** (`?tab=credit`, `&status=low|critical|stopped|ok`).
+- Resellers list: company, status, markup (admins only), discount, credit, credit status, outstanding, eSIM
+  count, assistants count.
+- **Credit alerts** (added 2026-12-02): every reseller with credit (and any outstanding amount), last top-up
+  (amount and date), "about N days left" (with the average daily usage), status **OK / Low / Critical /
+  Stopped** (worst first), running eSIMs, and their pending top-up request with **"Approve €X"** (admins and
+  staff with top-up rights; a confirmation says the outstanding amount is paid first and a stopped reseller
+  resumes). Filters: search, credit status. A row opens the wallet. Thresholds are in Settings (8.26).
+- Detail: credit, credit status and "about N days left" in the header, with the credit banner when Low, Critical
+  or Stopped. Tabs: Overview (stats, usage chart), eSIMs, Customers, Wallet and transactions, Discounts,
+  Assistants, Documents, Audit trail (includes each stop and resume).
 - Actions: create reseller (company, contact, first user, markup from the settings default; created only in
   our platform, nothing is created at Yesim; the first user gets an invitation, see 8.24), edit, suspend,
-  **change markup (admins only, audit-logged, applies from save)**, top up wallet.
+  **change markup (admins only, audit-logged, applies from save)**, add credit (pays any outstanding amount
+  first; resumes a stopped reseller once above the threshold).
 - Resellers never see the supplier's cost, any markup % (their own included) or other resellers' prices.
 
 ### 8.16 Customers
@@ -755,33 +798,40 @@ zones).
 
 ### 8.18 Wallets (admin/staff)
 
-- All wallets including the **house wallet**: balance, held, available, outstanding.
-- Wallet detail: ledger (type, amount, balance after, reference, estimated/final for usage), holds (package,
-  amount, used, status), manual credit or adjustment (reason required).
+- All wallets including the **house wallet**: credit, days left, credit status, outstanding.
+- Wallet detail: the credit summary (8.19), the credit banner, transactions (type, eSIM, amount, credit after,
+  reference, estimated/final for usage), manual credit or debit (reason required; a debit can't take the
+  credit below €0).
 
 ### 8.19 Wallet (reseller/assistant)
 
-- Balance, held, **available**, outstanding (with an explanation when present).
-- Holds (package, eSIM, amount, used, status) and packages waiting for funds, in funding order.
-- **Request top-up** (amount, bank transfer reference, note); list of requests with status; receipt download
-  when approved.
-- A collapsible plain-language explanation of holds and per-MB charging.
+- One main number, **Credit (€)**, with **"about N days left at current usage"** (and the average a day); the
+  credit status (OK / Low / Critical / Stopped, with the Low and Critical amounts or "Stopped <when>"); the last
+  top-up; the outstanding amount (usage after a stop, taken first from the next top-up).
+- The credit banner when Low, Critical or Stopped.
+- **Request top-up** (amount, bank transfer reference, note; `?request=1` opens it, used by every "Request
+  top-up" link); list of requests with status and effect ("€X paid outstanding. eSIMs resumed."); receipt
+  download when approved.
+- **Transactions:** usage charges per eSIM per day (Estimated / Final), usage recorded as outstanding,
+  top-ups and adjustments.
+- A collapsible plain-language explanation of prepaid credit, the stop and per-MB charging.
 
 ### 8.20 Transactions
 
-- Ledger across the viewer's scope: date, type (top-up, usage charge, hold, hold release, adjustment,
-  outstanding payment), amount, balance after, reference, estimated/final; filters for period, type,
-  reseller; export CSV.
+- Ledger across the viewer's scope: date, type (top-up, usage charge, usage after stop (outstanding),
+  adjustment, outstanding payment, deposit), **eSIM** (usage is one row per eSIM per day), amount, credit
+  after, reference, estimated/final; filters for period, type, reseller; export CSV.
 
 ### 8.21 Top-up requests (admin/staff)
 
-- Pending/approved/rejected; Approve credits the wallet, pays any outstanding amount first, issues a receipt
-  and triggers funding of waiting packages; Reject requires a reason.
+- Pending/approved/rejected; Approve adds credit, pays any outstanding amount first, issues a receipt and,
+  once the credit is above the stop threshold, resumes the reseller's stopped eSIMs and paused renewals; Reject
+  requires a reason.
 
 ### 8.22 Invoices (documents)
 
-- Monthly statements per reseller (per-MB usage charges per package per day, top-ups, released holds), top-up
-  receipts, direct-sale invoices. Sequential numbers per tenant; issued documents never change.
+- Monthly statements per reseller (per-MB usage charges per package per day, top-ups, usage recorded as
+  outstanding after a stop; opening + top-ups − usage + outstanding + other = closing credit), top-up receipts, direct-sale invoices. Sequential numbers per tenant; issued documents never change.
 - Download as PDF. **Every PDF carries a large diagonal semi-transparent watermark "Downloaded by <full name>
   (<username>) · <date and time>"**, applied at download time; on by default for everyone including admins;
   admins can turn it off per document type in Settings. Downloads are audit-logged.
@@ -816,7 +866,9 @@ zones).
 
 - Company: name, currency (EUR, read only), time zone (default Asia/Colombo).
 - Pricing: default markup for new resellers, retail markup for direct sales, price spread warning threshold.
-- Billing: unfunded package cancellation days (default 30), house wallet warning threshold, low wallet threshold.
+- Credit (2026-12-02): **stop threshold** (€, default 0: at or below it a wallet's eSIMs stop and its sales are
+  blocked; applies at once when changed), **Low** at % of the last top-up (default 25), **Critical** at % of the
+  last top-up (default 10; must be above 0 and below Low). The same for the house wallet.
 - Stock: low-stock threshold.
 - Documents: watermark on/off per document type (statement, receipt, invoice, usage report, price list); tax
   wording text.
@@ -826,8 +878,8 @@ zones).
 
 - Connection status, discovered reseller/account/network profile, write-mode status (read only), daily sale
   limit and total cap.
-- Last runs of catalogue sync, price list sync, usage meter (every 15 minutes), nightly re-pricing, funding
-  queue and order reconcile; "Sync now" for catalogue and price list.
+- Last runs of catalogue sync, price list sync, usage meter (every 15 minutes), nightly re-pricing, credit
+  control (stops and resumes wallets at the threshold) and order reconcile; "Sync now" for catalogue and price list.
 - Webhook URLs (copy) and the latest notifications received. URLs follow the backend's design,
   `/webhooks/yesim/<tenant>/<secret>/usage` and `/webhooks/yesim/<tenant>/<secret>/esim-status`; the secret
   is masked (demo mode shows the masked form only).
@@ -870,8 +922,7 @@ every page comes from one formula, applied per network with the rates in force a
 
 **When changes take effect (decided 2026-11-23):** markup and discount changes apply from the moment they
 are saved. All usage priced after the save uses the new values, including packages already running; usage
-before it keeps the earlier values. Existing holds are not resized (the hold-exhaustion rule covers any
-shortfall). The Yesim price applies from its version's effective date.
+before it keeps the earlier values; it is taken from the credit like any usage. The Yesim price applies from its version's effective date.
 
 Profit per MB = reseller price − Yesim €/MB. Margin % = profit ÷ reseller price. Direct sales use the retail
 markup and no discount. Resellers never see Yesim cost, markup or anyone else's price; they see their own
@@ -896,7 +947,7 @@ price and their own charges.
 - **Invoices and statements** (8.22): monthly statements per reseller built from per-MB usage charges per
   package per day, top-up receipts, direct-sale invoices; sequential numbers; PDF with the watermark.
 - **Settings** (8.26), pricing and billing: default reseller markup, retail markup, price-spread threshold,
-  unfunded-package days, wallet thresholds, watermark per document type, tax wording.
+  credit stop threshold and Low / Critical percentages, watermark per document type, tax wording.
 - **Demo data:** at least one Yesim price change in the last 90 days (some networks up, some down), markup
   changes on two resellers, usage lines per network carrying Yesim cost, markup and discount, and a Yesim
   balance for reconciliation. Price list, simulator, charges, statements, wallets and profit must agree to
@@ -976,12 +1027,13 @@ Build in this order; everything else appears in the navigation as disabled "Comi
 7. Resellers list and detail (markup, discount, wallet) and Discounts.
 8. Assistants / Team with the permission matrix (switching role shows the effect).
 9. eSIM list and eSIM detail (eSIM card, install details, PIN/PUK, packages, usage, actions).
-10. Sell eSIM / Assign package (all outcomes, including awaiting funds and blocked).
-11. Wallet (reseller), Wallets (admin), Transactions, Top-up requests (request and approve end to end).
+10. Sell eSIM / Assign package (all outcomes, including blocked: no credit).
+11. Wallet (reseller), Wallets (admin), Credit alerts, Transactions, Top-up requests (request and approve
+    end to end; approving the stopped reseller's top-up resumes its eSIMs).
 
 Write a suggested demo path in `docs/demo-script.md`: admin dashboard → coverage and prices → create a
-reseller with a markup → switch to the reseller → sell an eSIM with zero balance (blocked) → request a top-up
-→ switch to admin → approve it → the package unblocks → set an assistant's permissions → switch to the assistant.
+reseller with a markup → Credit alerts (one Low, one Critical, one Stopped) → switch to the stopped reseller →
+selling is blocked: no credit → request a top-up → switch to admin → approve it → the eSIMs resume → set an assistant's permissions → switch to the assistant.
 
 ---
 

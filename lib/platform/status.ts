@@ -12,10 +12,11 @@ export type SuspendedBy = "reseller" | "admin" | "rule";
 export type InstallStatus =
   | "not_installed" | "downloaded" | "installed" | "enabled" | "disabled" | "deleted" | "error" | "unknown";
 export type PlanState =
-  | "awaiting_funds" | "blocked_no_funds" | "blocked_hold_used_up" | "blocked_by_admin"
+  | "stopped_no_credit" | "blocked_by_admin"
   | "pending_first_use" | "active" | "expired" | "ended";
-export type OrderStatus = "awaiting_funds" | "pending" | "completed" | "failed" | "needs_check" | "cancelled";
-export type HoldStatus = "waiting" | "active" | "exhausted" | "ending" | "settled" | "released" | "cancelled";
+export type OrderStatus = "pending" | "completed" | "failed" | "needs_check" | "cancelled";
+/** A wallet's credit level (spec 2.1): Low / Critical against the last top-up, Stopped at the stop threshold. */
+export type CreditStatus = "ok" | "low" | "critical" | "stopped";
 export type ChargeStatus = "accruing" | "rated" | "posted";
 export type TopupStatus = "pending" | "approved" | "rejected" | "cancelled";
 
@@ -50,9 +51,7 @@ export function installStatus(status: InstallStatus, raw?: string | null): Statu
 }
 
 export const PLAN_STATE: Record<PlanState, StatusInfo> = {
-  awaiting_funds: { label: "Awaiting funds", tone: "warning" },
-  blocked_no_funds: { label: "Blocked: no funds", tone: "danger" },
-  blocked_hold_used_up: { label: "Blocked: hold used up", tone: "danger" },
+  stopped_no_credit: { label: "Stopped: no credit", tone: "danger" },
   blocked_by_admin: { label: "Blocked by admin", tone: "danger" },
   pending_first_use: { label: "Pending first use", tone: "info" },
   active: { label: "Active", tone: "positive" },
@@ -61,7 +60,6 @@ export const PLAN_STATE: Record<PlanState, StatusInfo> = {
 };
 
 export const ORDER_STATUS: Record<OrderStatus, StatusInfo> = {
-  awaiting_funds: { label: "Awaiting funds", tone: "warning" },
   pending: { label: "Pending", tone: "info" },
   completed: { label: "Completed", tone: "positive" },
   failed: { label: "Failed", tone: "danger" },
@@ -69,14 +67,11 @@ export const ORDER_STATUS: Record<OrderStatus, StatusInfo> = {
   cancelled: { label: "Cancelled", tone: "neutral" },
 };
 
-export const HOLD_STATUS: Record<HoldStatus, StatusInfo> = {
-  waiting: { label: "Waiting", tone: "warning" },
-  active: { label: "Active", tone: "positive" },
-  exhausted: { label: "Used up", tone: "danger" },
-  ending: { label: "Ending", tone: "info" },
-  settled: { label: "Settled", tone: "neutral" },
-  released: { label: "Released", tone: "neutral" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
+export const CREDIT_STATUS: Record<CreditStatus, StatusInfo> = {
+  ok: { label: "OK", tone: "positive" },
+  low: { label: "Low", tone: "warning" },
+  critical: { label: "Critical", tone: "danger" },
+  stopped: { label: "Stopped", tone: "danger" },
 };
 
 export const CHARGE_STATUS: Record<ChargeStatus, StatusInfo> = {
@@ -108,13 +103,14 @@ export const ALERT_STATUS: Record<AlertStatusValue, StatusInfo> = {
 
 /** Alert types (spec 8.9; definitive list from the backend: BB-11). */
 export const ALERT_TYPE_LABEL: Record<
-  "usage_threshold" | "low_stock" | "low_wallet" | "house_wallet_low" | "order_needs_check" | "unpriced_network_usage" | "usage_rating_late" | "plan_held_by_daily_limit" | "outstanding_balance" | "price_list_changed",
+  "usage_threshold" | "low_stock" | "credit_low" | "credit_critical" | "credit_stopped" | "order_needs_check" | "unpriced_network_usage" | "usage_rating_late" | "plan_held_by_daily_limit" | "outstanding_balance" | "price_list_changed",
   string
 > = {
   usage_threshold: "Usage threshold",
   low_stock: "Low stock",
-  low_wallet: "Low wallet",
-  house_wallet_low: "House wallet low",
+  credit_low: "Credit low",
+  credit_critical: "Credit critical",
+  credit_stopped: "Stopped: no credit",
   order_needs_check: "Order being verified",
   unpriced_network_usage: "Network with no price",
   usage_rating_late: "Late usage report",

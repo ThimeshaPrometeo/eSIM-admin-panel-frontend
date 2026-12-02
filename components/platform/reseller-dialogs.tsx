@@ -9,6 +9,7 @@ import { Field } from "@/components/ui/label";
 import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
 import { peopleApi } from "@/lib/api/people";
+import { useI18n } from "@/lib/i18n";
 import { invitationToast } from "@/lib/platform/invitation-toast";
 import { formatMoney, formatPerGb } from "@/lib/platform/money";
 import type { Reseller } from "@/lib/platform/types";
@@ -23,6 +24,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function CreateResellerForm({ defaultMarkup = 25, onDone }: { defaultMarkup?: number; onDone: (r?: Reseller) => void }) {
   const id = useId();
   const { me, rules } = usePermission();
+  const { t } = useI18n();
   const admin = rules.canChangeMarkup(me);
   const [company, setCompany] = useState("");
   const [contact, setContact] = useState("");
@@ -56,11 +58,11 @@ export function CreateResellerForm({ defaultMarkup = 25, onDone }: { defaultMark
           <Input id={`${id}-un`} value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())} autoCapitalize="none" spellCheck={false} />
         </Field>
         {admin ? (
-          <Field id={`${id}-mk`} label="Markup (%)" hint={`Default for new resellers: ${defaultMarkup}%. Never shown to the reseller.`}>
+          <Field id={`${id}-mk`} label="Markup (%)" hint={t("Default for new resellers: {n}%. Never shown to the reseller.", { n: defaultMarkup })}>
             <Input id={`${id}-mk`} inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value.replace(/[^\d.]/g, ""))} />
           </Field>
         ) : (
-          <p className="self-end text-small text-fg-3">The markup starts at the default ({defaultMarkup}%). Only an administrator can change it.</p>
+          <p className="self-end text-small text-fg-3">{t("The markup starts at the default ({n}%). Only an administrator can change it.", { n: defaultMarkup })}</p>
         )}
       </div>
       <DialogFooter>
@@ -72,7 +74,7 @@ export function CreateResellerForm({ defaultMarkup = 25, onDone }: { defaultMark
           onClick={async () => {
             const r = await run(() => peopleApi.createReseller({ companyName: company, contactName: contact, email, phone, username, markupPercent: admin ? Number(markup) : null }));
             if (r.ok) {
-              invitationToast(r.result.invitation, `${r.result.companyName} created · invitation sent to ${r.result.invitation.sentTo}`);
+              invitationToast(r.result.invitation, t("{name} created · invitation sent to {email}", { name: r.result.companyName, email: r.result.invitation.sentTo }));
               onDone(r.result);
             }
           }}
@@ -91,10 +93,11 @@ export function EditResellerForm({ reseller, onDone }: { reseller: Reseller; onD
   const [email, setEmail] = useState(reseller.email);
   const [phone, setPhone] = useState(reseller.phone);
   const { run, pending } = useAction();
+  const { t } = useI18n();
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Edit {reseller.companyName}</DialogTitle>
+        <DialogTitle>{t("Edit {name}", { name: reseller.companyName })}</DialogTitle>
         <DialogDescription>Company and contact details.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -118,7 +121,7 @@ export function EditResellerForm({ reseller, onDone }: { reseller: Reseller; onD
         <Button
           disabled={pending || company.trim().length < 2 || !EMAIL.test(email)}
           onClick={async () => {
-            const r = await run(() => peopleApi.updateReseller(reseller.id, { companyName: company, contactName: contact, email, phone }), { success: "Reseller saved" });
+            const r = await run(() => peopleApi.updateReseller(reseller.id, { companyName: company, contactName: contact, email, phone }), { success: t("Reseller saved") });
             if (r.ok) onDone();
           }}
         >
@@ -136,6 +139,7 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
   const [reason, setReason] = useState("");
   const { run, pending } = useAction();
   const next = Number(markup);
+  const { t } = useI18n();
   const sample = 0.002; // a typical European network, €/MB
   const changed = markup !== "" && next !== reseller.markupPercent && next >= 0 && next <= 500;
   return (
@@ -143,7 +147,10 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
       <DialogHeader>
         <DialogTitle>Change markup</DialogTitle>
         <DialogDescription>
-          {reseller.companyName} pays the supplier price plus this markup, less any discount. It applies from the moment you save: all usage after that is priced with it, including packages already running. Usage before it keeps the earlier markup, and running holds aren&apos;t resized (if usage outgrows a hold, the hold-exhaustion rule applies). The reseller never sees the markup.
+          {t(
+            "{name} pays the supplier price plus this markup, less any discount. It applies from the moment you save: all usage after that is priced with it and taken from their credit, including packages already running. Usage before it keeps the earlier markup. The reseller never sees the markup.",
+            { name: reseller.companyName },
+          )}
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -151,13 +158,13 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
           <Input id={`${id}-mk`} inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value.replace(/[^\d.]/g, ""))} />
         </Field>
         <div className="rounded-control border border-border bg-surface-2/60 p-3">
-          <p className="text-small text-fg-3">On a network costing {formatPerGb(sample)}/GB</p>
+          <p className="text-small text-fg-3">{t("On a network costing {price}/GB", { price: formatPerGb(sample) })}</p>
           <p className="mt-1 flex items-center gap-2 text-body font-semibold tabular">
             <span className="text-fg-2">{formatPerGb(sample * (1 + (reseller.markupPercent ?? 0) / 100))}</span>
             <ArrowRight className="size-4 text-fg-3" strokeWidth={1.5} />
             <span>{changed ? formatPerGb(sample * (1 + next / 100)) : "—"}</span>
           </p>
-          <p className="text-small text-fg-3">Before discount</p>
+          <p className="text-small text-fg-3">{t("Before discount")}</p>
         </div>
         <Field id={`${id}-rs`} label="Reason (kept in the audit log)">
           <Textarea id={`${id}-rs`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. New volume agreement" />
@@ -170,7 +177,7 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
         <Button
           disabled={!changed || reason.trim().length < 3 || pending}
           onClick={async () => {
-            const r = await run(() => peopleApi.setResellerMarkup(reseller.id, { markupPercent: next, reason }), { success: "Markup changed", description: `${reseller.markupPercent}% → ${next}%, effective now.` });
+            const r = await run(() => peopleApi.setResellerMarkup(reseller.id, { markupPercent: next, reason }), { success: t("Markup changed"), description: t("{from}% → {to}%, effective now.", { from: reseller.markupPercent ?? 0, to: next }) });
             if (r.ok) onDone();
           }}
         >
@@ -181,7 +188,7 @@ export function MarkupForm({ reseller, onDone }: { reseller: Reseller; onDone: (
   );
 }
 
-/** Admin credit or debit to a reseller wallet. A credit pays any outstanding amount, then funds waiting plans. */
+/** Admin credit or debit to a reseller wallet. A credit pays any outstanding amount first, then resumes stopped eSIMs. */
 export function WalletCreditForm({ reseller, onDone }: { reseller: Reseller; onDone: () => void }) {
   const id = useId();
   const [direction, setDirection] = useState<"credit" | "debit">("credit");
@@ -189,20 +196,26 @@ export function WalletCreditForm({ reseller, onDone }: { reseller: Reseller; onD
   const [description, setDescription] = useState("");
   const { run, pending } = useAction();
   const n = Number(amount);
+  const { t } = useI18n();
+  const stopped = reseller.wallet.creditStatus === "stopped";
   return (
     <>
       <DialogHeader>
         <DialogTitle>Top up wallet</DialogTitle>
         <DialogDescription>
-          Available now {formatMoney(reseller.wallet.available)}
-          {Number(reseller.wallet.outstanding) > 0 ? `; outstanding ${formatMoney(reseller.wallet.outstanding)} is paid first` : ""}
-          {reseller.wallet.waitingPlans ? `; ${reseller.wallet.waitingPlans} package${reseller.wallet.waitingPlans > 1 ? "s" : ""} waiting for funds are funded oldest first` : ""}.
+          {[
+            t("Credit now {amount}", { amount: formatMoney(reseller.wallet.credit) }),
+            Number(reseller.wallet.outstanding) > 0 ? t("outstanding {amount} is paid first", { amount: formatMoney(reseller.wallet.outstanding) }) : "",
+            stopped ? t("their eSIMs are stopped and resume once the credit is above the stop threshold") : "",
+          ]
+            .filter(Boolean)
+            .join("; ") + "."}
         </DialogDescription>
       </DialogHeader>
-      <div role="radiogroup" aria-label="Direction" className="mb-4 inline-flex rounded-full border border-border p-1">
+      <div role="radiogroup" aria-label={t("Direction")} className="mb-4 inline-flex rounded-full border border-border p-1">
         {(["credit", "debit"] as const).map((d) => (
           <button key={d} role="radio" aria-checked={direction === d} onClick={() => setDirection(d)} className={`h-8 rounded-full px-4 text-small font-medium ${direction === d ? "bg-surface-3 text-fg" : "text-fg-2"}`}>
-            {d === "credit" ? "Credit" : "Debit (adjustment)"}
+            {t(d === "credit" ? "Credit" : "Debit (adjustment)")}
           </button>
         ))}
       </div>
@@ -222,9 +235,12 @@ export function WalletCreditForm({ reseller, onDone }: { reseller: Reseller; onD
           disabled={!(n > 0) || description.trim().length < 3 || pending}
           onClick={async () => {
             const r = await run(() => peopleApi.adjustResellerWallet(reseller.id, { direction, amount: n, description }), {
-              success: direction === "credit" ? "Wallet topped up" : "Wallet adjusted",
+              success: t(direction === "credit" ? "Wallet topped up" : "Wallet adjusted"),
               description: (e) =>
-                [Number(e.outstandingPaid) > 0 ? `${formatMoney(e.outstandingPaid)} paid the outstanding amount.` : "", e.plansFunded ? `${e.plansFunded} waiting plan${e.plansFunded > 1 ? "s" : ""} funded.` : ""].filter(Boolean).join(" ") || undefined,
+                [
+                  Number(e.outstandingPaid) > 0 ? t("{amount} paid the outstanding amount.", { amount: formatMoney(e.outstandingPaid) }) : "",
+                  e.resumed ? t("Their eSIMs resumed.") : "",
+                ].filter(Boolean).join(" ") || undefined,
             });
             if (r.ok) onDone();
           }}

@@ -3,6 +3,7 @@
 import { useId } from "react";
 import { cn } from "@/lib/utils";
 import { usageTone } from "@/lib/platform/status";
+import { useI18n } from "@/lib/i18n";
 
 function strokeFor(fraction: number, gradientId: string) {
   const tone = usageTone(fraction);
@@ -29,6 +30,7 @@ export function UsageRing({
   className?: string;
 }) {
   const id = useId();
+  const { t } = useI18n();
   const fraction = limit > 0 ? Math.min(1, used / limit) : 0;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
@@ -37,7 +39,7 @@ export function UsageRing({
       className={cn("relative inline-grid place-items-center", className)}
       style={{ width: size, height: size }}
       role="img"
-      aria-label={`${Math.round(fraction * 100)}% used`}
+      aria-label={t("{n}% used", { n: Math.round(fraction * 100) })}
     >
       <svg width={size} height={size} className="-rotate-90">
         <defs>

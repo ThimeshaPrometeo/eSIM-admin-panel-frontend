@@ -8,17 +8,21 @@
  * at the moment the data was used: a change applies from the moment it is
  * saved, so a day with a change is split there (the demo spreads a day's data
  * evenly over the day; today's runs up to when the demo data was made). Charges,
- * holds, the ledger, statements, the dashboard and the profit report are all
+ * credit, the ledger, statements, the dashboard and the profit report are all
  * built from these lines, so every page agrees to the cent. A package's charge
  * for a day is the sum of its network lines, rounded to cents once.
  *
  * Direct sales are charged to the house wallet at Yesim cost; their revenue
  * is the retail price (Yesim × (1 + retail markup)).
  *
- * Estimated days (today, yesterday and late reports) are priced at the
- * highest Yesim €/MB among the plan zone's networks that day: the meter
- * doesn't know the network yet. The nightly report re-prices them exactly
- * per network (Final). A trip across countries uses each leg's network.
+ * Estimated days (today, yesterday and late reports) are priced provisionally:
+ * the meter doesn't know which network carried the data yet. The provisional
+ * price is the eSIM's last known network (its most recent network, as shown
+ * in "Last seen") when that network is in the template's zone and priced,
+ * otherwise the zone's median Yesim €/MB that day. Never the zone's most
+ * expensive network. The estimated charge is taken from the credit at once;
+ * the nightly report re-prices the day exactly per network
+ * (Final). A trip across countries uses each leg's network.
  */
 import { addDays } from "@/lib/platform/dates";
 import type { SponsorId } from "@/lib/platform/sponsors";
@@ -52,8 +56,12 @@ export type RatedLine = {
   markupAmount: number;
   discountAmount: number;
   estimated: boolean;
+  /** How an estimated line was priced: the eSIM's last known network, or the zone's median. Null when final. */
+  provisional: ProvisionalBasis | null;
   version: number;
 };
+
+export type ProvisionalBasis = { basis: "last_network"; networkId: string } | { basis: "zone_median" };
 
 export function round2(n: number) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -207,21 +215,69 @@ export function packageNetworks(p: DPackage): string[] {
   return [...new Set(legs.flatMap((l) => (l.altNetworkId ? [l.networkId, l.altNetworkId] : [l.networkId])))];
 }
 
-const zoneMaxCache = new Map<string, number>();
-/** The highest Yesim €/MB among a zone's priced networks on a day (the provisional price of estimated usage). */
-export function zoneMaxCost(s: DState, zoneId: string, date: string): number {
+const zoneMedianCache = new Map<string, number>();
+/** The median Yesim €/MB among a zone's priced networks on a day (the provisional price when the network isn't known). */
+export function zoneMedianCost(s: DState, zoneId: string, date: string): number {
   const key = `${s.seededAt}|${s.priceVersions.length}|${zoneId}|${date}`;
-  const hit = zoneMaxCache.get(key);
+  const hit = zoneMedianCache.get(key);
   if (hit !== undefined) return hit;
-  let max = 0;
   const sponsor = zoneSponsor(zoneId);
-  for (const n of zoneNetworks(zoneId)) {
-    const c = costAt(s, n.id, date, sponsor);
-    if (c !== null && c > max) max = c;
+  const costs = zoneNetworks(zoneId)
+    .map((n) => costAt(s, n.id, date, sponsor))
+    .filter((c): c is number => c !== null && c > 0)
+    .sort((a, b) => a - b);
+  const mid = Math.floor(costs.length / 2);
+  const median = costs.length === 0 ? 0 : costs.length % 2 ? costs[mid]! : (costs[mid - 1]! + costs[mid]!) / 2;
+  if (zoneMedianCache.size > 5000) zoneMedianCache.clear();
+  zoneMedianCache.set(key, median);
+  return median;
+}
+
+/** Most recent usage day and network per eSIM (rebuilt when packages are added or the demo data is remade). */
+const lastNetworkCache = new WeakMap<DState, { stamp: string; byEsim: Map<string, { date: string; networkId: string }> }>();
+/** Drops the cached last known networks (the seed calls it after editing usage in place). */
+export function forgetLastNetworks(s: DState) {
+  lastNetworkCache.delete(s);
+}
+
+/**
+ * The eSIM's last known network: the network of its most recent usage day
+ * (the supplier's location updates; the same network "Last seen" shows).
+ */
+export function lastKnownNetwork(s: DState, esimId: string): { date: string; networkId: string } | null {
+  const stamp = `${s.seededAt}|${s.packages.length}`;
+  let hit = lastNetworkCache.get(s);
+  if (!hit || hit.stamp !== stamp) {
+    const byEsim = new Map<string, { date: string; networkId: string }>();
+    for (const p of s.packages) {
+      const u = s.usage[p.id];
+      if (!u) continue;
+      let i = u.mb.length - 1;
+      while (i >= 0 && !(u.mb[i]! > 0)) i--;
+      if (i < 0) continue;
+      const date = addDays(u.start, i);
+      const best = byEsim.get(p.esimId);
+      if (!best || date > best.date) byEsim.set(p.esimId, { date, networkId: legAt(p, i).networkId });
+    }
+    hit = { stamp, byEsim };
+    lastNetworkCache.set(s, hit);
   }
-  if (zoneMaxCache.size > 5000) zoneMaxCache.clear();
-  zoneMaxCache.set(key, max);
-  return max;
+  return hit.byEsim.get(esimId) ?? null;
+}
+
+/**
+ * The provisional Yesim €/MB of an estimated day: the eSIM's last known
+ * network when it's in the template's zone and priced that day, else the
+ * zone's median (never the most expensive network).
+ */
+export function provisionalCost(s: DState, esimId: string, zoneId: string, date: string): { cost: number; provisional: ProvisionalBasis } {
+  const sponsor = zoneSponsor(zoneId);
+  const last = lastKnownNetwork(s, esimId);
+  if (last && zoneNetworks(zoneId).some((n) => n.id === last.networkId)) {
+    const c = costAt(s, last.networkId, date, sponsor);
+    if (c !== null && c > 0) return { cost: c, provisional: { basis: "last_network", networkId: last.networkId } };
+  }
+  return { cost: zoneMedianCost(s, zoneId, date), provisional: { basis: "zone_median" } };
 }
 
 /** Share of a day's data on the second network (0 on most days). */
@@ -232,6 +288,8 @@ function altShare(altNetworkId: string | null, p: DPackage, dayIndex: number) {
 }
 
 export function packageOwner(s: DState, p: DPackage) {
+  // after a transfer, past packages stay with the owner they were sold under
+  if (p.ownerResellerId !== undefined) return p.ownerResellerId;
   return s.esims.find((e) => e.id === p.esimId)?.resellerId ?? null;
 }
 
@@ -245,16 +303,15 @@ export function packageDayLines(s: DState, p: DPackage, dayIndex: number, owner:
   const share = altShare(leg.altNetworkId, p, dayIndex);
   const parts: [string, number][] = share > 0 ? [[leg.networkId, 1 - share], [leg.altNetworkId!, share]] : [[leg.networkId, 1]];
   const estimated = isEstimated(s, owner, date);
-  // estimated: the zone's highest price until the nightly report says which network was used
+  // estimated: the last known network's price (else the zone median) until the nightly report says which network was used
   const planZone = s.plans.find((x) => x.id === p.planId)?.zoneId;
   const sponsor = planZone ? zoneSponsor(planZone) : "SP05";
-  const zoneId = estimated ? planZone : undefined;
-  const provisional = zoneId ? zoneMaxCost(s, zoneId, date) : null;
+  const prov = estimated && planZone ? provisionalCost(s, p.esimId, planZone, date) : null;
   const version = versionAt(s, date).version;
   const direct = owner === null;
   const segs = segments(s, owner, p.planId, date);
   return parts.flatMap(([networkId, f]) => {
-    const cost = provisional ?? costAt(s, networkId, date, sponsor) ?? 0;
+    const cost = prov?.cost ?? costAt(s, networkId, date, sponsor) ?? 0;
     return segs.map((seg) => {
       const mb = mbDay * f * seg.share;
       const resellerPrice = cost * (1 + seg.markup / 100) * (1 - seg.discount / 100);
@@ -278,6 +335,7 @@ export function packageDayLines(s: DState, p: DPackage, dayIndex: number, owner:
         markupAmount: mb * cost * (seg.markup / 100),
         discountAmount: mb * cost * (1 + seg.markup / 100) * (seg.discount / 100),
         estimated,
+        provisional: prov?.provisional ?? null,
         version,
       };
     });

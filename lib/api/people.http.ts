@@ -14,7 +14,7 @@ export const httpPeople: PeopleApi = {
   setResellerMarkup: (id, input) => apiFetch<void>(`/resellers/${id}/markup`, { method: "PATCH", body: input }),
   adjustResellerWallet: (id, input) =>
     apiFetch<{ id: string }>(`/wallets`, { query: { resellerId: id } }).then((w) =>
-      apiFetch<{ outstandingPaid: number; plansFunded: number }>(`/wallets/${w.id}/adjustments`, {
+      apiFetch<{ outstandingPaid: number; resumed: boolean }>(`/wallets/${w.id}/adjustments`, {
         method: "POST",
         body: { type: "adjustment", amount: input.direction === "debit" ? -input.amount : input.amount, description: input.description },
       }),

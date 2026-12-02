@@ -15,7 +15,7 @@ export const httpDashboard: DashboardApi = {
       get<DashboardData["transactions"]>("/dashboard/transactions"),
       get<DashboardData["topEsims"]>("/dashboard/esims/top"),
       get<DashboardData["byCountry"]>("/dashboard/usage/by-country"),
-      get<{ available: string } | null>("/dashboard/wallets").catch(() => null),
+      get<{ credit: string } | null>("/dashboard/wallets").catch(() => null),
       get<DashboardData["revenue"]>("/dashboard/revenue").catch(() => null),
     ]);
     const active = status.find((x) => x.key === "active")?.count ?? 0;
@@ -25,7 +25,7 @@ export const httpDashboard: DashboardApi = {
         totalEsims: status.filter((x) => x.key !== "in_stock").reduce((a, x) => a + x.count, 0),
         activeEsims: active,
         dataUsedBytes: used,
-        available: wallets?.available ?? null,
+        credit: wallets?.credit ?? null,
         revenue: revenue ? String(revenue.reduce((a, r) => a + r.revenue, 0)) : null,
         previous: { activeEsims: active, dataUsedBytes: used, revenue: null },
       },

@@ -4,7 +4,6 @@ import { demoEsims } from "@/lib/api/esims.demo";
 import { demoFinance } from "@/lib/api/finance.demo";
 import { EMPTY_TEMPLATE, toTemplateInput } from "@/lib/platform/template-form";
 import { sponsorCost, zoneNetworks } from "./catalogue";
-import { holdFor } from "./pricing";
 import { createSeed } from "./seed";
 import { __setLatency, __setState, db } from "./store";
 
@@ -16,33 +15,30 @@ beforeEach(() => {
   as("u-admin");
 });
 
-describe("template wizard: the Review step's hold and prices", () => {
-  it("default hold = data × the zone's dearest supplier price × (1 + default markup); override replaces it", async () => {
-    const s = db();
+describe("template wizard: the Review step's prices (nothing reserved)", () => {
+  it("the preview has the zone's supplier price range and no reserve", async () => {
     const dataBytes = 10 * 1073741824;
     const max = Math.max(...zoneNetworks("lz79313").map((n) => n.costPerMb!));
-    const p = await demoCatalogue.pricingPreview({ zoneId: "lz79313", dataBytes, holdOverride: null });
-    expect(Number(p.defaultHold)).toBeCloseTo(10240 * max * (1 + s.settings.defaultMarkupPercent / 100), 2);
+    const p = await demoCatalogue.pricingPreview({ zoneId: "lz79313", dataBytes });
+    expect(p.costPerMb!.max).toBeCloseTo(max, 12);
     expect(p.sponsor).toBe("SP05");
     expect(p.countryCount).toBe(1);
-    const o = await demoCatalogue.pricingPreview({ zoneId: "lz79313", dataBytes, holdOverride: 42 });
-    expect(o.defaultHold).toBe("42.00");
-    expect(o.resellers.filter((r) => r.status === "active").every((r) => r.hold === "42.00")).toBe(true);
+    expect("defaultHold" in p).toBe(false);
+    expect(p.resellers.every((r) => !("hold" in r))).toBe(true);
   });
 
   it("price per GB for retail and each reseller follows cost × (1 + markup) × (1 − reseller-wide discount)", async () => {
     const s = db();
-    const p = await demoCatalogue.pricingPreview({ zoneId: "lz79313", dataBytes: 1073741824, holdOverride: null });
+    const p = await demoCatalogue.pricingPreview({ zoneId: "lz79313", dataBytes: 1073741824 });
     const cost = p.costPerMb!;
     expect(p.retail!.min).toBeCloseTo(cost.min * (1 + s.settings.retailMarkupPercent / 100), 12);
     // Lanka Roam: 25% markup, 5% reseller-wide discount
     const r1 = p.resellers.find((r) => r.resellerId === "r1")!;
     expect(r1.perMb!.max).toBeCloseTo(cost.max * 1.25 * 0.95, 12);
-    expect(Number(r1.hold)).toBeCloseTo(1024 * cost.max * 1.25 * 0.95, 2);
   });
 
   it("an SP06 zone is priced with SP06's (demo, derived) prices", async () => {
-    const p = await demoCatalogue.pricingPreview({ zoneId: "z-orange", dataBytes: 1073741824, holdOverride: null });
+    const p = await demoCatalogue.pricingPreview({ zoneId: "z-orange", dataBytes: 1073741824 });
     expect(p.sponsor).toBe("SP06");
     const sp06 = zoneNetworks("z-orange").map((n) => sponsorCost(n, "SP06")).filter((x): x is number => x !== null);
     expect(p.costPerMb!.max).toBeCloseTo(Math.max(...sp06), 12);
@@ -50,11 +46,11 @@ describe("template wizard: the Review step's hold and prices", () => {
     expect(p.costPerMb!.max).not.toBeCloseTo(Math.max(...sp05), 9);
   });
 
-  it("the template detail's reseller prices and holds match the sale's hold", async () => {
-    const t = await demoCatalogue.getPlan("t-italy-5m");
-    const r2 = t.resellerPrices.find((r) => r.resellerId === "r2")!;
-    expect(Number(r2.hold)).toBeCloseTo(holdFor(db(), db().plans.find((p) => p.id === "t-italy-5m")!, { kind: "reseller", resellerId: "r2" }), 2);
-    expect(t.packages.counts.active + t.packages.counts.renewing + t.packages.counts.awaiting_funds).toBe(t.activePackages);
+  it("the template detail's packages: active, renewing and stopped (no credit) add up to its live packages", async () => {
+    const t = await demoCatalogue.getPlan("t-orange-50");
+    expect(t.packages.counts.stopped).toBeGreaterThanOrEqual(1); // Atlas Mobile's eSIM, stopped: no credit
+    expect(t.series?.paused).toBeGreaterThanOrEqual(1);
+    expect(t.packages.counts.active + t.packages.counts.renewing + t.packages.counts.stopped).toBe(t.activePackages);
     expect(Number(t.packages.revenue)).toBeGreaterThan(Number(t.packages.profit));
   });
 });
@@ -88,7 +84,7 @@ describe("creating and editing templates", () => {
     const running = () => db().renewals.filter((r) => r.planId === "t-cesare-6m" && r.status === "running").length;
     expect(running()).toBeGreaterThan(0);
     const t = db().plans.find((p) => p.id === "t-cesare-6m")!;
-    await demoCatalogue.updatePlan(t.id, { ...toTemplateInput({ ...EMPTY_TEMPLATE, name: t.name, sponsor: t.sponsor, zoneId: t.zoneId, validityDays: "31", dataGb: "20" }), holdOverride: 256 });
+    await demoCatalogue.updatePlan(t.id, { ...toTemplateInput({ ...EMPTY_TEMPLATE, name: t.name, sponsor: t.sponsor, zoneId: t.zoneId, validityDays: "31", dataGb: "20" }) });
     expect(running()).toBe(0);
   });
 });

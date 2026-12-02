@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable } from "@/components/platform/data-table";
 import { EmptyState, PageHeader } from "@/components/platform/primitives";
 import { WalletSummary } from "@/components/platform/wallet-summary";
-import { HoldsTable, ledgerColumns } from "@/components/platform/wallet-tables";
+import { ledgerColumns } from "@/components/platform/wallet-tables";
+import { CreditBanner } from "@/components/platform/credit-banner";
 import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
@@ -23,11 +24,10 @@ import { ChargeBreakdownSheet } from "@/components/platform/charge-breakdown";
 import { formatMoney } from "@/lib/platform/money";
 import type { Wallet } from "@/lib/platform/types";
 
-/** Wallet detail (spec 8.18): ledger, holds, manual credit or adjustment (admin, reason required). */
+/** Wallet detail (spec 8.18): credit, transactions (usage per eSIM per day), manual credit or adjustment (admin, reason required). */
 export function WalletDetailClient({ id }: { id: string }) {
   const { me, rules } = usePermission();
   const wallet = useResource(() => walletsApi.getWallet(id), [id]);
-  const holds = useResource(() => walletsApi.listWalletHolds(id), [id]);
   const ledger = useResource(() => walletsApi.listTransactions({ walletId: id, pageSize: 100 }), [id]);
   const [adjusting, setAdjusting] = useState(false);
   const [explain, setExplain] = useState<ChargeQuery | null>(null);
@@ -62,13 +62,10 @@ export function WalletDetailClient({ id }: { id: string }) {
       />
       {!w ? <Skeleton className="h-36" /> : <WalletSummary wallet={w} />}
 <FitScroll>
+      {w ? <CreditBanner status={w.creditStatus} credit={w.credit} daysLeft={w.daysLeft} outstanding={w.outstanding} house={w.kind === "house"} topupHref={null} /> : null}
       <section>
-        <h2 className="mb-3 text-section font-semibold">Holds</h2>
-        <HoldsTable rows={holds.data} loading={holds.loading} />
-      </section>
-      <section>
-        <h2 className="mb-3 text-section font-semibold">Ledger</h2>
-        <DataTable rows={ledger.data?.data} loading={ledger.loading} columns={ledgerColumns({ wallet: false, onExplain: (l) => setExplain({ walletId: l.walletId, date: l.reference.slice(3) }) })} rowKey={(l) => l.id} pageSize={15} caption="Ledger" empty={{ title: "No transactions", description: "Top-ups and usage charges appear here." }} />
+        <h2 className="mb-3 text-section font-semibold">Transactions</h2>
+        <DataTable rows={ledger.data?.data} loading={ledger.loading} columns={ledgerColumns({ wallet: false, onExplain: (l) => setExplain({ walletId: l.walletId, date: l.reference.slice(3, 13) }) })} rowKey={(l) => l.id} pageSize={15} caption="Ledger" empty={{ title: "No transactions", description: "Top-ups and usage charges appear here." }} />
       </section>
       <ChargeBreakdownSheet query={explain} onOpenChange={(o) => !o && setExplain(null)} />
       {w ? (
@@ -93,7 +90,7 @@ function AdjustForm({ wallet, onDone }: { wallet: Wallet; onDone: () => void }) 
       <DialogHeader>
         <DialogTitle>{wallet.kind === "house" ? "Deposit or adjust" : "Credit or adjust"}</DialogTitle>
         <DialogDescription>
-          A credit pays any outstanding amount first, then funds waiting plans. A debit can&apos;t take the wallet below what&apos;s held ({formatMoney(wallet.reserved)}).
+          A credit pays any outstanding amount first; once the credit is above the stop threshold, stopped eSIMs resume by themselves. A debit can&apos;t take the credit below zero ({formatMoney(wallet.credit)} now).
         </DialogDescription>
       </DialogHeader>
       <div role="radiogroup" aria-label="Direction" className="mb-4 inline-flex rounded-full border border-border p-1">
@@ -120,7 +117,7 @@ function AdjustForm({ wallet, onDone }: { wallet: Wallet; onDone: () => void }) 
           onClick={async () => {
             const r = await run(() => walletsApi.createWalletAdjustment(wallet.id, { direction, amount: n, description }), {
               success: direction === "credit" ? "Wallet credited" : "Wallet adjusted",
-              description: (e) => (e.plansFunded ? `${e.plansFunded} waiting package${e.plansFunded > 1 ? "s" : ""} funded.` : undefined),
+              description: (e) => (e.resumed ? "The wallet's eSIMs are running again." : undefined),
             });
             if (r.ok) onDone();
           }}

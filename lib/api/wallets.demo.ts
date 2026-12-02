@@ -1,21 +1,26 @@
 /**
- * Demo wallets, holds, transactions and top-up requests (spec 8.18–8.21).
- * Approving a top-up credits the wallet, pays any outstanding amount first,
- * issues a receipt and runs the funding queue (waiting plans unblock).
+ * Demo wallets (prepaid credit), transactions, top-up requests and credit
+ * alerts (spec 8.18–8.21). Approving a top-up adds credit, pays any
+ * outstanding amount first, issues a receipt and, once the credit is above the
+ * stop threshold, resumes the wallet's stopped eSIMs and paused renewals.
  */
 import { ApiError } from "./errors";
 import { creditWallet, debitWallet } from "@/lib/demo/billing";
-import { walletName, walletOfReseller, walletView } from "@/lib/demo/derive";
+import { creditInfo, esimName, liveEsimsOf, usageDay, walletName, walletOfReseller, walletView } from "@/lib/demo/derive";
+import { round2 } from "@/lib/demo/pricing";
+import { forEachPackageDay } from "@/lib/demo/rating";
 import type { DState } from "@/lib/demo/model";
 import { read, write } from "@/lib/demo/run";
 import { assertScope, audit, authorize, notify, nowIso, paginate, requireRole, resellerAudience, tenantAudience, type Caller } from "@/lib/demo/session";
 import { formatMoney, money } from "@/lib/platform/money";
-import type { LedgerEntry, LedgerType, Page, TopupRequest, Wallet, WalletHold } from "@/lib/platform/types";
+import type { CreditStatus } from "@/lib/platform/status";
+import type { CreditAlertRow, LedgerEntry, LedgerType, Page, TopupRequest, Wallet } from "@/lib/platform/types";
 
 export type TransactionFilters = {
   walletId?: string | null;
   resellerId?: string | null;
   type?: LedgerType | null;
+  esimId?: string | null;
   from?: string | null;
   to?: string | null;
   page?: number;
@@ -30,23 +35,47 @@ function findWallet(c: Caller, id: string) {
   return w;
 }
 
-function holdView(s: DState, h: DState["holds"][number], queue: string[]): WalletHold {
-  const pkg = s.packages.find((p) => p.id === h.packageId);
-  const esim = s.esims.find((e) => e.id === h.esimId);
-  const pos = queue.indexOf(h.id);
-  return {
-    id: h.id,
-    walletId: h.walletId,
-    esimId: h.esimId,
-    iccid: esim?.iccid ?? "",
-    orderId: h.orderId,
-    planName: pkg?.name ?? "",
-    amount: money(h.amount),
-    used: money(h.used),
-    status: h.status,
-    queuePosition: pos >= 0 ? pos + 1 : null,
-    createdAt: h.createdAt,
-  };
+/**
+ * The ledger keeps a day's usage per wallet; the list shows it per eSIM from
+ * the same rated package-days (so the rows add up to the day's total to the
+ * cent). Cached per store version.
+ */
+let usageCache: { s: DState; seq: number; byKey: Map<string, Map<string, number>> } | null = null;
+function esimDayCharges(s: DState) {
+  if (usageCache && usageCache.s === s && usageCache.seq === s.seq) return usageCache.byKey;
+  const walletIdOf = new Map<string | null, string>();
+  const byKey = new Map<string, Map<string, number>>();
+  forEachPackageDay(s, (p, date, _lines, charge, owner) => {
+    if (!walletIdOf.has(owner)) walletIdOf.set(owner, walletOfReseller(s, owner).id);
+    const key = `${walletIdOf.get(owner)}|${date}`;
+    const m = byKey.get(key) ?? new Map<string, number>();
+    m.set(p.esimId, (m.get(p.esimId) ?? 0) + charge);
+    byKey.set(key, m);
+  });
+  usageCache = { s, seq: s.seq, byKey };
+  return byKey;
+}
+
+/** One stored row as the list shows it: a day's usage total becomes one row per eSIM (shares of the stored amount). */
+function expandRow(s: DState, l: DState["ledger"][number]): (DState["ledger"][number] & { esimId: string | null })[] {
+  const isUsage = l.type === "usage_charge" || l.type === "usage_outstanding";
+  if (!isUsage || l.esimId) return [{ ...l, esimId: l.esimId ?? null }];
+  const per = esimDayCharges(s).get(`${l.walletId}|${usageDay(l)}`);
+  const total = per ? [...per.values()].reduce((a, b) => a + b, 0) : 0;
+  if (!per || total <= 0) return [{ ...l, esimId: null }];
+  const entries = [...per.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const amount = -l.amount;
+  let left = amount;
+  // the credit before this row, walked down eSIM by eSIM (outstanding rows don't move it)
+  let balance = l.type === "usage_charge" ? round2(l.balanceAfter + amount) : l.balanceAfter;
+  const rows = entries.map(([esimId, v], i) => {
+    const part = i === entries.length - 1 ? round2(left) : round2((amount * v) / total);
+    left = round2(left - part);
+    if (l.type === "usage_charge") balance = round2(balance - part);
+    return { ...l, id: `${l.id}-${esimId}`, amount: -part, balanceAfter: balance, esimId };
+  });
+  // newest first, like the list
+  return rows.filter((r) => r.amount !== 0).reverse();
 }
 
 function topupView(s: DState, t: DState["topups"][number]): TopupRequest {
@@ -66,7 +95,7 @@ function topupView(s: DState, t: DState["topups"][number]): TopupRequest {
     decidedBy: name(t.decidedBy),
     decisionNote: t.decisionNote,
     receiptNumber: t.receiptNumber,
-    effect: t.status === "approved" && t.outstandingPaid !== null ? { outstandingPaid: money(t.outstandingPaid), plansFunded: t.plansFunded ?? 0 } : null,
+    effect: t.status === "approved" && t.outstandingPaid !== null ? { outstandingPaid: money(t.outstandingPaid), resumed: !!t.resumed } : null,
   };
 }
 
@@ -90,16 +119,36 @@ export const demoWallets = {
       if (!c.resellerId) throw new ApiError(404, "NOT_FOUND");
       return walletView(c.s, walletOfReseller(c.s, c.resellerId));
     }),
-  listWalletHolds: (id: string, status?: WalletHold["status"] | "live" | null) =>
-    read((): WalletHold[] => {
-      const c = authorize("wallets");
-      const w = findWallet(c, id);
-      const all = c.s.holds.filter((h) => h.walletId === w.id);
-      const queue = all.filter((h) => h.status === "waiting").sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((h) => h.id);
-      return all
-        .filter((h) => (status === "live" ? ["waiting", "active", "exhausted"].includes(h.status) : !status || h.status === status))
-        .map((h) => holdView(c.s, h, queue))
-        .sort((a, b) => (a.queuePosition ?? 999) - (b.queuePosition ?? 999) || b.createdAt.localeCompare(a.createdAt));
+  /** Reseller management › Credit alerts: every reseller's credit, last top-up, days left, status and pending top-up. */
+  listCreditAlerts: (filters: { status?: CreditStatus | null; q?: string | null } = {}) =>
+    read((): CreditAlertRow[] => {
+      const c = authorize("resellers");
+      if (!c.tenant) throw new ApiError(403, "FORBIDDEN");
+      const order: Record<CreditStatus, number> = { stopped: 0, critical: 1, low: 2, ok: 3 };
+      return c.s.resellers
+        .map((r): CreditAlertRow => {
+          const w = walletOfReseller(c.s, r.id);
+          const info = creditInfo(c.s, w);
+          const pending = c.s.topups.filter((t) => t.resellerId === r.id && t.status === "pending").sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+          return {
+            resellerId: r.id,
+            name: r.companyName,
+            resellerStatus: r.status,
+            walletId: w.id,
+            credit: info.credit,
+            outstanding: info.outstanding,
+            creditStatus: info.creditStatus,
+            daysLeft: info.daysLeft,
+            avgDailySpend: info.avgDailySpend,
+            lastTopup: info.lastTopup,
+            stoppedAt: info.stoppedAt,
+            liveEsims: liveEsimsOf(c.s, w).length,
+            pendingTopup: pending ? { id: pending.id, amount: money(pending.amount), createdAt: pending.createdAt } : null,
+          };
+        })
+        .filter((row) => !filters.status || row.creditStatus === filters.status)
+        .filter((row) => !filters.q || row.name.toLowerCase().includes(filters.q.trim().toLowerCase()))
+        .sort((a, b) => order[a.creditStatus] - order[b.creditStatus] || (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9) || a.name.localeCompare(b.name));
     }),
   createWalletAdjustment: (id: string, input: { direction: "credit" | "debit"; amount: number; description: string }) =>
     write(() => {
@@ -109,11 +158,11 @@ export const demoWallets = {
       const w = findWallet(c, id);
       const reference = `ADJ-${String(++c.s.seq).padStart(5, "0")}`;
       if (input.direction === "debit") {
-        debitWallet(c.s, w, input.amount, { reference, description: input.description.trim() });
+        debitWallet(c.s, w, input.amount, { reference, description: input.description.trim() }, c.u.id);
         audit(c, "wallet.adjusted", "wallet", w.id, `Debit ${formatMoney(input.amount)}: ${input.description}`, w.resellerId);
-        return { outstandingPaid: 0, plansFunded: 0 };
+        return { outstandingPaid: 0, resumed: false };
       }
-      const effect = creditWallet(c.s, w, input.amount, { type: w.kind === "house" ? "deposit" : "adjustment", reference, description: input.description.trim() });
+      const effect = creditWallet(c.s, w, input.amount, { type: w.kind === "house" ? "deposit" : "adjustment", reference, description: input.description.trim() }, c.u.id);
       audit(c, "wallet.adjusted", "wallet", w.id, `Credit ${formatMoney(input.amount)}: ${input.description}`, w.resellerId);
       return effect;
     }),
@@ -128,8 +177,11 @@ export const demoWallets = {
         .filter((l) => ids.has(l.walletId) && (!f.walletId || l.walletId === f.walletId) && (!f.type || l.type === f.type))
         .filter((l) => (!f.from || l.createdAt.slice(0, 10) >= f.from) && (!f.to || l.createdAt.slice(0, 10) <= f.to))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .flatMap((l) => expandRow(c.s, l))
+        .filter((l) => !f.esimId || l.esimId === f.esimId)
         .map((l): LedgerEntry => {
           const w = c.s.wallets.find((x) => x.id === l.walletId)!;
+          const e = l.esimId ? c.s.esims.find((x) => x.id === l.esimId) : null;
           return {
             id: l.id,
             walletId: l.walletId,
@@ -139,7 +191,9 @@ export const demoWallets = {
             amount: money(l.amount),
             balanceAfter: money(l.balanceAfter),
             reference: l.reference,
-            description: l.description,
+            description: e && (l.type === "usage_charge" || l.type === "usage_outstanding") ? `${l.type === "usage_outstanding" ? "Outstanding: data" : "Data"} on ${usageDay(l)}` : l.description,
+            esimId: l.esimId,
+            esimName: e ? esimName(c.s, e) : null,
             estimated: l.estimated,
             createdAt: l.createdAt,
           };
@@ -177,7 +231,7 @@ export const demoWallets = {
         decisionNote: null,
         receiptNumber: null,
         outstandingPaid: null,
-        plansFunded: null,
+        resumed: null,
       };
       c.s.topups.unshift(t);
       notify(c.s, tenantAudience(c.s), `Top-up request from ${reseller.companyName}`, `${formatMoney(t.amount)} is waiting for approval.`, "/esim/topup-requests");
@@ -192,11 +246,11 @@ export const demoWallets = {
       if (t.status !== "pending") throw new ApiError(409, "NOT_PENDING");
       const w = c.s.wallets.find((x) => x.id === t.walletId)!;
       const receipt = `RC-${new Date().getUTCFullYear()}-${String(++receiptSeq).padStart(4, "0")}`;
-      const effect = creditWallet(c.s, w, t.amount, { type: "topup", reference: receipt, description: "Wallet top-up (bank transfer)" });
-      Object.assign(t, { status: "approved", decidedAt: nowIso(), decidedBy: c.u.id, receiptNumber: receipt, outstandingPaid: effect.outstandingPaid, plansFunded: effect.plansFunded });
+      const effect = creditWallet(c.s, w, t.amount, { type: "topup", reference: receipt, description: "Wallet top-up (bank transfer)" }, c.u.id);
+      Object.assign(t, { status: "approved", decidedAt: nowIso(), decidedBy: c.u.id, receiptNumber: receipt, outstandingPaid: effect.outstandingPaid, resumed: effect.resumed });
       audit(c, "topup.approved", "topup_request", t.id, `Top-up of ${formatMoney(t.amount)} approved`, t.resellerId);
-      const extra = [effect.outstandingPaid ? `${formatMoney(effect.outstandingPaid)} paid the outstanding amount.` : "", effect.plansFunded ? `${effect.plansFunded} waiting package${effect.plansFunded > 1 ? "s" : ""} funded.` : ""].filter(Boolean).join(" ");
-      notify(c.s, resellerAudience(c.s, t.resellerId), "Top-up approved", `${formatMoney(t.amount)} was added to your wallet. ${extra}`.trim(), "/esim/wallet");
+      const extra = [effect.outstandingPaid ? `${formatMoney(effect.outstandingPaid)} paid the outstanding amount.` : "", effect.resumed ? "Your eSIMs are running again and paused renewals proceed." : ""].filter(Boolean).join(" ");
+      notify(c.s, resellerAudience(c.s, t.resellerId), "Top-up approved", `${formatMoney(t.amount)} was added to your credit. ${extra}`.trim(), "/esim/wallet");
       return topupView(c.s, t);
     }),
   rejectTopupRequest: (id: string, input: { decisionNote: string }) =>

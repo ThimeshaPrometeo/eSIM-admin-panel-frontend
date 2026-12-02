@@ -4,13 +4,13 @@
  * Names follow the backend schema.
  */
 import type { Grants } from "@/lib/platform/permission-matrix";
-import type { EsimStatus, HoldStatus, InstallStatus, OrderStatus, SuspendedBy, TopupStatus } from "@/lib/platform/status";
+import type { EsimStatus, InstallStatus, OrderStatus, SuspendedBy, TopupStatus } from "@/lib/platform/status";
 import type { SponsorId } from "@/lib/platform/sponsors";
 import type { Recurring, TemplateStatus, Throttling } from "@/lib/platform/template-form";
 import type { CatalogueZone } from "./catalogue";
 import type { AlertType, LedgerType, Role } from "@/lib/platform/types";
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 24;
 
 export type DUser = {
   id: string;
@@ -61,8 +61,8 @@ export type DCustomer = { id: string; name: string; email: string; phone: string
  * "plan" in the code and the API, as the backend does). Supplier fields:
  * name, sponsor, location zone, data, validity, hotspot, throttling,
  * recurring, priority, cost and the destination list. Ours: the lifecycle
- * (Draft / Available / Retired), which resellers may assign it, the hold
- * override, and whether renewals run for the whole template.
+ * (Draft / Available / Retired), which resellers may assign it, and whether
+ * renewals run for the whole template.
  */
 export type DPlan = {
   id: string;
@@ -80,7 +80,6 @@ export type DPlan = {
   destinationList: string | null;
   /** "Renewals: paused" for every package of this template (with the reason), or null = running. */
   renewalsPaused: { reason: string; at: string; by: string } | null;
-  holdOverride: number | null;
   /** The supplier's "Cost (€)": informational, stored with the template; billing uses per-MB network prices. */
   costEur: number | null;
   hotspot: boolean;
@@ -95,8 +94,9 @@ export type DPlan = {
 
 /**
  * A recurring series on one eSIM: a recurring template creates a new package
- * each period, up to `total` packages (null = until stopped). Each renewal
- * takes a new hold under the same funding rules.
+ * each period, up to `total` packages (null = until stopped). While the
+ * owner's credit is stopped the series is paused (derived from the wallet)
+ * and proceeds by itself after a top-up.
  */
 export type DRenewal = {
   id: string;
@@ -186,6 +186,29 @@ export type DEsim = {
   smdpAddress: string;
   createdAt: string;
   lastActivityAt: string | null;
+  /** Our own name for it ("Italy trip"); optional. */
+  label?: string | null;
+  /** Supplier identifiers: SIM name, subscriber ID, IMSI, phone number (MSISDN). */
+  simName?: string;
+  subscriberId?: string;
+  imsi?: string;
+  msisdn?: string | null;
+  /** The phone's eSIM chip ID (install notification) and the last device IMEI; null until installed. */
+  eid?: string | null;
+  imei?: string | null;
+  /** Last "Refresh from the supplier". */
+  refreshedAt?: string | null;
+  /** Support tools (admin/staff): speed limit (null = unlimited), mobile data, last SMS. */
+  support?: DEsimSupport;
+};
+
+export type DSupportChange = { at: string; by: string; reason: string };
+export type DEsimSupport = {
+  speedLimitKbps: number | null;
+  speedChange: DSupportChange | null;
+  dataEnabled: boolean;
+  dataChange: DSupportChange | null;
+  lastSms: { at: string; by: string; sender: string; text: string } | null;
 };
 
 export type PackageState = "pending_activation" | "active" | "expired" | "depleted" | "deleted";
@@ -213,7 +236,11 @@ export type DPackage = {
    * networks. Without legs the package stays on `networkId` / `altNetworkId`.
    */
   legs?: { from: number; networkId: string; altNetworkId: string | null }[];
-  holdId: string;
+  /**
+   * The owner its usage is reported under, frozen when the eSIM is
+   * transferred (absent = the eSIM's current owner).
+   */
+  ownerResellerId?: string | null;
   /** A recurring series: its id and this package's number in it (1-based). */
   renewalId?: string | null;
   renewalIndex?: number | null;
@@ -233,27 +260,42 @@ export type DOrder = {
   resellerId: string | null;
   userId: string;
   status: OrderStatus;
-  funding: "active" | "waiting" | null;
-  holdAmount: number;
+  /** The package's expected cost when sold (data × the typical price per MB). */
+  expectedCost: number;
   failureReason: string | null;
   idempotencyKey: string | null;
   retailAmount: number | null;
   createdAt: string;
 };
 
-export type DWallet = { id: string; kind: "reseller" | "house"; resellerId: string | null; balance: number; outstanding: number; lowThreshold: number };
+/**
+ * A prepaid wallet: `balance` is the credit. Usage is taken from it; at or
+ * below the stop threshold every eSIM of the wallet stops (`stoppedAt`) and
+ * later usage becomes `outstanding`, paid first from the next top-up.
+ */
+export type DWallet = {
+  id: string;
+  kind: "reseller" | "house";
+  resellerId: string | null;
+  balance: number;
+  outstanding: number;
+  stoppedAt: string | null;
+  /** The credit level last alerted (so each level is alerted once). */
+  alertedLevel: "ok" | "low" | "critical" | "stopped";
+};
 
-export type DHold = {
+/** A stop or resume of all of a wallet's eSIMs (eSIM activity, reseller history, audit). */
+export type DCreditEvent = {
   id: string;
   walletId: string;
-  packageId: string;
-  esimId: string;
-  orderId: string;
-  amount: number;
-  used: number;
-  status: HoldStatus;
-  createdAt: string;
-  fundedAt: string | null;
+  kind: "stopped" | "resumed";
+  at: string;
+  /** eSIMs with a running package at that moment. */
+  esimIds: string[];
+  /** Credit after the event. */
+  credit: number;
+  /** What caused it: a usage charge, or a top-up / credit reference. */
+  reference: string;
 };
 
 export type DLedger = {
@@ -265,6 +307,12 @@ export type DLedger = {
   reference: string;
   description: string;
   estimated: boolean | null;
+  /**
+   * Usage rows posted live: the eSIM. Rows without it are a day's total for
+   * the wallet, which the transactions list shows per eSIM (from the same
+   * rated lines, so they add up to the cent).
+   */
+  esimId?: string | null;
   createdAt: string;
 };
 
@@ -283,7 +331,8 @@ export type DTopup = {
   decisionNote: string | null;
   receiptNumber: string | null;
   outstandingPaid: number | null;
-  plansFunded: number | null;
+  /** The approval brought a stopped wallet back above the threshold. */
+  resumed: boolean | null;
 };
 
 export type DNotification = { id: string; userId: string; title: string; body: string; href: string | null; createdAt: string; read: boolean };
@@ -313,6 +362,8 @@ export type DAlert = {
   title: string;
   detail: string;
   resellerId: string | null;
+  /** Credit alerts: the wallet (the house wallet has no reseller). */
+  walletId?: string | null;
   esimId: string | null;
   href: string | null;
   ruleId: string | null;
@@ -332,18 +383,22 @@ export type DSettings = {
   defaultMarkupPercent: number;
   retailMarkupPercent: number;
   spreadWarningRatio: number;
-  waitingPlanCancelDays: number;
-  houseWalletLowThreshold: number;
+  /** Credit at or below this (€) stops every eSIM of the wallet and blocks sales. */
+  creditStopThreshold: number;
+  /** Credit alerts at these % of the wallet's last top-up. */
+  creditLowPercent: number;
+  creditCriticalPercent: number;
   watermark: Record<"statement" | "receipt" | "invoice" | "usage_report" | "price_list", boolean>;
   taxWording: string;
   priceListUpdateMethod: "sync" | "csv_import";
-  lowWalletThreshold: number;
   lowStockThreshold: number;
   /** Dashboard runway colours: amber below the warning, red below the critical number of days. */
   supplierRunwayWarnDays: number;
   supplierRunwayCriticalDays: number;
   stockRunwayWarnDays: number;
   stockRunwayCriticalDays: number;
+  /** Dashboard "Unusual" badge: more than this many times the template's median usage in the period. */
+  unusualUsageMultiple: number;
   dailySaleLimit: number;
   saleCap: number;
   /** Free eSIMs in total (the sum of `freeStockBySponsor`). */
@@ -389,7 +444,7 @@ export type DState = {
   renewals: DRenewal[];
   orders: DOrder[];
   wallets: DWallet[];
-  holds: DHold[];
+  creditEvents: DCreditEvent[];
   ledger: DLedger[];
   topups: DTopup[];
   notifications: DNotification[];

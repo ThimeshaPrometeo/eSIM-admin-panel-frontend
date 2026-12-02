@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CustomerDialog } from "@/components/platform/customer-dialog";
 import { DataTable, type Column } from "@/components/platform/data-table";
 import { Detail } from "@/components/platform/fields";
+import { EsimNameCell } from "@/components/platform/esim-name";
 import { FitPage } from "@/components/platform/fit-page";
 import { GlassCard } from "@/components/platform/glass-card";
 import { EmptyState } from "@/components/platform/primitives";
@@ -17,7 +18,8 @@ import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api/errors";
 import { operationsApi } from "@/lib/api/operations";
-import { formatDate, formatRelative } from "@/lib/platform/dates";
+import { formatDate } from "@/lib/platform/dates";
+import { useI18n } from "@/lib/i18n";
 import { esimStatus } from "@/lib/platform/status";
 import type { CustomerDetail } from "@/lib/platform/types";
 
@@ -27,6 +29,7 @@ type Row = CustomerDetail["esims"][number];
 export function CustomerDetailClient({ id }: { id: string }) {
   const router = useRouter();
   const { me, can, isTenant, rules } = usePermission();
+  const { t, name, relative } = useI18n();
   const { data: c, error } = useResource(() => operationsApi.getCustomer(id), [id]);
   const [editing, setEditing] = useState(false);
 
@@ -38,17 +41,17 @@ export function CustomerDetailClient({ id }: { id: string }) {
         description={errorMessage(error)}
         action={
           <Button asChild variant="secondary">
-            <Link href="/esim/customers">Back to customers</Link>
+            <Link href="/esim/customers">{t("Back to customers")}</Link>
           </Button>
         }
       />
     );
 
   const columns: Column<Row>[] = [
-    { id: "iccid", header: "eSIM", hideable: false, cell: (e) => <span className="font-mono text-small">{e.iccid}</span>, sortValue: (e) => e.iccid },
+    { id: "iccid", header: "eSIM", hideable: false, cell: (e) => <EsimNameCell e={{ ...e, customerName: c?.name ?? null }} />, sortValue: (e) => e.label ?? e.iccid },
     { id: "status", header: "Status", cell: (e) => <StatusChip status={esimStatus(e.status, e.suspendedBy)} />, sortValue: (e) => e.status },
-    { id: "plan", header: "Current package", cell: (e) => e.planName ?? <span className="text-fg-3">No package</span>, sortValue: (e) => e.planName ?? "" },
-    { id: "activity", header: "Last activity", cell: (e) => <span className="text-fg-2">{e.lastActivityAt ? formatRelative(e.lastActivityAt) : "Never"}</span>, sortValue: (e) => e.lastActivityAt ?? "" },
+    { id: "plan", header: "Current package", cell: (e) => (e.planName ? name(e.planName) : <span className="text-fg-3">{t("No package")}</span>), sortValue: (e) => e.planName ?? "" },
+    { id: "activity", header: "Last activity", cell: (e) => <span className="text-fg-2">{e.lastActivityAt ? relative(e.lastActivityAt, new Date()) : t("Never")}</span>, sortValue: (e) => e.lastActivityAt ?? "" },
   ];
 
   return (
@@ -56,7 +59,7 @@ export function CustomerDetailClient({ id }: { id: string }) {
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
         <Link href="/esim/customers">
           <ArrowLeft strokeWidth={1.5} />
-          Customers
+          {t("Customers")}
         </Link>
       </Button>
       {!c ? (
@@ -86,7 +89,7 @@ export function CustomerDetailClient({ id }: { id: string }) {
                 <Button asChild>
                   <Link href={`/esim/sell?customer=${c.id}`}>
                     <ShoppingBag strokeWidth={1.5} />
-                    Sell eSIM
+                    {t("Sell eSIM")}
                   </Link>
                 </Button>
               ) : null}
@@ -99,7 +102,7 @@ export function CustomerDetailClient({ id }: { id: string }) {
             </div>
           </div>
           <dl className="mt-6 grid grid-cols-2 gap-5 sm:grid-cols-4">
-            {isTenant ? <Detail label="Reseller">{c.resellerId ? <Link href={`/esim/resellers/${c.resellerId}`} className="hover:text-primary">{c.resellerName}</Link> : "Direct customer"}</Detail> : null}
+            {isTenant ? <Detail label="Reseller">{c.resellerId ? <Link href={`/esim/resellers/${c.resellerId}`} className="hover:text-primary">{c.resellerName}</Link> : t("Direct customer")}</Detail> : null}
             <Detail label="eSIMs">
               <span className="tabular">{c.esimCount}</span>
             </Detail>

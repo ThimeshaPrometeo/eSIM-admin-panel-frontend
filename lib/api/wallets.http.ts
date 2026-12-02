@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 import type { WalletsApi } from "./wallets.demo";
-import type { LedgerEntry, Page, TopupRequest, Wallet, WalletHold } from "@/lib/platform/types";
+import type { CreditAlertRow, LedgerEntry, Page, TopupRequest, Wallet } from "@/lib/platform/types";
 
 const list = <T,>(path: string, query?: Record<string, string | number | boolean | null | undefined>) => apiFetch<Page<T>>(path, { query: { pageSize: 100, ...query } }).then((r) => r.data);
 
@@ -8,9 +8,9 @@ export const httpWallets: WalletsApi = {
   listWallets: () => list<Wallet>("/wallets"),
   getWallet: (id) => apiFetch<Wallet>(`/wallets/${id}`),
   getMyWallet: () => list<Wallet>("/wallets").then((ws) => ws[0]!),
-  listWalletHolds: (id, status) => list<WalletHold>(`/wallets/${id}/holds`, { status: status === "live" ? undefined : status }),
+  listCreditAlerts: (f = {}) => list<CreditAlertRow>("/wallets/credit-alerts", { status: f.status, q: f.q }),
   createWalletAdjustment: (id, input) =>
-    apiFetch<{ outstandingPaid: number; plansFunded: number }>(`/wallets/${id}/adjustments`, {
+    apiFetch<{ outstandingPaid: number; resumed: boolean }>(`/wallets/${id}/adjustments`, {
       method: "POST",
       body: { type: "adjustment", amount: input.direction === "debit" ? -input.amount : input.amount, description: input.description },
     }),

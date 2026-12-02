@@ -23,9 +23,11 @@ import { formatMoney } from "@/lib/platform/money";
 import { PLAN_STATUS } from "@/lib/platform/status-labels";
 import type { ResellerPlan } from "@/lib/platform/types";
 import { formatPlanData } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 
 /** My plans (spec 8.11): resellers' own named versions of plans; the selling price is informational. */
 export function MyPlansClient() {
+  const { t, name } = useI18n();
   const { me, rules } = usePermission();
   const canEdit = rules.canEditResellerPlans(me);
   const plans = useResource(() => catalogueApi.listResellerPlans(), ["my-plans"]);
@@ -71,13 +73,13 @@ export function MyPlansClient() {
                   <div className="min-w-0">
                     <h2 className="truncate text-section font-semibold">{p.name}</h2>
                     <p className="text-small text-fg-3">
-                      Based on{" "}
+                      {t("Based on")}{" "}
                       {b ? (
                         <Link href={`/esim/my-plans/templates/${p.planId}`} className="text-fg-2 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-primary">
-                          {p.planName}
+                          {name(p.planName)}
                         </Link>
                       ) : (
-                        <span title="This package template is no longer offered">{p.planName} (no longer offered)</span>
+                        <span title={t("This package template is no longer offered")}>{t("{name} (no longer offered)", { name: name(p.planName) })}</span>
                       )}{" "}
                       · {p.zoneName}
                     </p>
@@ -87,24 +89,24 @@ export function MyPlansClient() {
                 {p.description ? <p className="text-body text-fg-2">{p.description}</p> : null}
                 <dl className="grid grid-cols-3 gap-3">
                   <div>
-                    <dt className="text-small text-fg-3">Data</dt>
+                    <dt className="text-small text-fg-3">{t("Data")}</dt>
                     <dd className="text-body font-medium">{formatPlanData(p.dataBytes)}</dd>
                   </div>
                   <div>
-                    <dt className="text-small text-fg-3">Valid (days)</dt>
-                    <dd className="text-body font-medium">{p.validityDays} days</dd>
+                    <dt className="text-small text-fg-3">{t("Valid (days)")}</dt>
+                    <dd className="text-body font-medium">{t(p.validityDays === 1 ? "{n} day" : "{n} days", { n: p.validityDays })}</dd>
                   </div>
                   <div>
-                    <dt className="text-small text-fg-3">You charge</dt>
+                    <dt className="text-small text-fg-3">{t("You charge")}</dt>
                     <dd className="text-body font-medium tabular">{formatMoney(p.sellingPrice)}</dd>
                   </div>
                 </dl>
                 {b ? (
                   <div className="rounded-control border border-border px-3 py-2 text-small">
-                    <p className="text-fg-3">Your cost per GB</p>
+                    <p className="text-fg-3">{t("Your cost per GB")}</p>
                     <PriceRangeText perGb={b.perGb} />
                     <p className="mt-1 text-fg-3">
-                      Hold when sold: <span className="text-fg tabular">{formatMoney(b.hold)}</span>
+                      {t("Typical package:")} <span className="text-fg tabular">{formatMoney(b.total.typical)}</span>
                     </p>
                   </div>
                 ) : null}
@@ -131,12 +133,12 @@ export function MyPlansClient() {
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
-        title={`Remove ${removing?.name ?? "template"}?`}
+        title={removing ? t("Remove {name}?", { name: removing.name }) : ""}
         description="It won't be offered when selling any more. eSIMs already sold keep their package."
         confirmLabel="Remove template"
         destructive
         onConfirm={async () => {
-          const r = await run(() => catalogueApi.deleteResellerPlan(removing!.id), { success: "Template removed" });
+          const r = await run(() => catalogueApi.deleteResellerPlan(removing!.id), { success: t("Template removed") });
           if (r.ok) setRemoving(null);
         }}
       />
@@ -152,23 +154,24 @@ function ResellerPlanForm({ plan, options, onDone }: { plan: ResellerPlan | null
   const [description, setDescription] = useState(plan?.description ?? "");
   const [price, setPrice] = useState(plan?.sellingPrice ?? "");
   const { run, pending } = useAction();
+  const { t, name: localName } = useI18n();
   const valid = !!planId && name.trim().length >= 2 && Number(price) >= 0 && price !== "";
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{plan ? `Edit ${plan.name}` : "New template"}</DialogTitle>
+        <DialogTitle>{plan ? t("Edit {name}", { name: plan.name }) : "New template"}</DialogTitle>
         <DialogDescription>The selling price is for your records; you&apos;re billed per MB used.</DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-4">
         <Field id={`${id}-base`} label="Based on">
           <Select value={planId} onValueChange={setPlanId}>
             <SelectTrigger id={`${id}-base`}>
-              <SelectValue placeholder="Choose a package template" />
+              <SelectValue placeholder={t("Choose a package template")} />
             </SelectTrigger>
             <SelectContent>
               {options.map((o) => (
                 <SelectItem key={o.planId} value={o.planId}>
-                  {o.name}
+                  {localName(o.name)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -192,7 +195,7 @@ function ResellerPlanForm({ plan, options, onDone }: { plan: ResellerPlan | null
           disabled={!valid || pending}
           onClick={async () => {
             const input = { planId, name, description, sellingPrice: Number(price) };
-            const r = await run(() => (plan ? catalogueApi.updateResellerPlan(plan.id, input) : catalogueApi.createResellerPlan(input).then(() => undefined)), { success: plan ? "Plan saved" : "Plan created" });
+            const r = await run(() => (plan ? catalogueApi.updateResellerPlan(plan.id, input) : catalogueApi.createResellerPlan(input).then(() => undefined)), { success: t(plan ? "Plan saved" : "Plan created") });
             if (r.ok) onDone();
           }}
         >

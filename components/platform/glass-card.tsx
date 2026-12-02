@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCursorGlow } from "./motion/use-cursor-glow";
@@ -52,12 +53,13 @@ export function SectionCard({
   children: React.ReactNode;
   className?: string;
 }) {
+  const { t } = useI18n();
   return (
     <GlassCard className={className}>
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-section font-semibold">{title}</h2>
-          {description ? <p className="mt-1 text-body text-fg-2">{description}</p> : null}
+          <h2 className="text-section font-semibold">{t(title)}</h2>
+          {description ? <p className="mt-1 text-body text-fg-2">{t(description)}</p> : null}
         </div>
         {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
       </div>

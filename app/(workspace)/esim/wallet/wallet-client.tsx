@@ -2,6 +2,7 @@
 
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ChevronDown, FileDown, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,8 +14,9 @@ import { GlassCard } from "@/components/platform/glass-card";
 import { PageHeader } from "@/components/platform/primitives";
 import { StatusChip } from "@/components/platform/status-chip";
 import { TopupRequestForm } from "@/components/platform/topup-dialog";
+import { CreditBanner } from "@/components/platform/credit-banner";
 import { WalletSummary } from "@/components/platform/wallet-summary";
-import { HoldsTable } from "@/components/platform/wallet-tables";
+import { ledgerColumns } from "@/components/platform/wallet-tables";
 import { usePlatform } from "@/contexts/platform-context";
 import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
@@ -33,16 +35,16 @@ export function WalletClient() {
   const { me } = usePlatform();
   const { rules, can } = usePermission();
   const wallet = useResource(() => walletsApi.getMyWallet(), ["my-wallet"]);
-  const holds = useResource(() => walletsApi.listWalletHolds(wallet.data!.id, "live"), [wallet.data?.id], !!wallet.data);
+  // the credit's movements: usage per eSIM per day (estimated, then final), top-ups and adjustments
+  const tx = useResource(() => walletsApi.listTransactions({ walletId: wallet.data!.id, pageSize: 100 }), [wallet.data?.id], !!wallet.data);
   const requests = useResource(() => walletsApi.listTopupRequests(), ["my-topups"], can("topup_requests") || can("wallets"));
-  const [requesting, setRequesting] = useState(false);
+  // "Request top-up" links (credit banner, blocked sale) open the form here
+  const params = useSearchParams();
+  const [requesting, setRequesting] = useState(() => params.get("request") === "1");
   const [cancelling, setCancelling] = useState<TopupRequest | null>(null);
   const [howOpen, setHowOpen] = useState(false);
   const { run } = useAction();
   const canRequest = rules.canRequestTopup(me);
-
-  const waiting = (holds.data ?? []).filter((h) => h.status === "waiting");
-  const running = (holds.data ?? []).filter((h) => h.status !== "waiting");
 
   const receipt = async (t: TopupRequest) => {
     if (!me) return;
@@ -79,10 +81,10 @@ export function WalletClient() {
         <span className="flex flex-col gap-1">
           <StatusChip status={TOPUP_STATUS[t.status]} />
           {t.decisionNote ? <span className="text-small text-fg-3">{t.decisionNote}</span> : null}
-          {t.effect && (toNumber(t.effect.outstandingPaid) > 0 || t.effect.plansFunded) ? (
+          {t.effect && (toNumber(t.effect.outstandingPaid) > 0 || t.effect.resumed) ? (
             <span className="text-small text-fg-3">
               {toNumber(t.effect.outstandingPaid) > 0 ? `${formatMoney(t.effect.outstandingPaid)} paid outstanding. ` : ""}
-              {t.effect.plansFunded ? `${t.effect.plansFunded} package${t.effect.plansFunded > 1 ? "s" : ""} funded.` : ""}
+              {t.effect.resumed ? "eSIMs resumed." : ""}
             </span>
           ) : null}
         </span>
@@ -113,7 +115,7 @@ export function WalletClient() {
     <FitPage>
       <PageHeader
         title="Wallet"
-        description={me?.resellerName ? `${me.resellerName}. Packages are paid from here, per MB used.` : undefined}
+        description={me?.resellerName ? `${me.resellerName}. Prepaid credit: every eSIM uses data from it, per MB.` : undefined}
         actions={
           canRequest && wallet.data ? (
             <Button onClick={() => setRequesting(true)}>
@@ -125,31 +127,22 @@ export function WalletClient() {
       />
       {!wallet.data ? <Skeleton className="h-36" /> : <WalletSummary wallet={wallet.data} />}
 <FitScroll>
-      {wallet.data && toNumber(wallet.data.outstanding) > 0 ? (
-        <p role="alert" className="rounded-control border border-[color-mix(in_oklab,var(--danger)_40%,transparent)] bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-4 py-3 text-body">
-          {formatMoney(wallet.data.outstanding)} of usage wasn&apos;t covered by your wallet (for example a price rise while a package was running). New packages can&apos;t be assigned until it&apos;s paid; your next top-up pays it first.
-        </p>
+      {wallet.data ? (
+        <CreditBanner status={wallet.data.creditStatus} credit={wallet.data.credit} daysLeft={wallet.data.daysLeft} outstanding={wallet.data.outstanding} topupHref={null} />
       ) : null}
-
-      {waiting.length ? (
-        <section>
-          <h2 className="mb-1 text-section font-semibold">Waiting for funds</h2>
-          <p className="mb-3 text-small text-fg-2">In funding order. A top-up funds them oldest first; one that doesn&apos;t fit is skipped for the next that does.</p>
-          <HoldsTable rows={waiting} />
-        </section>
-      ) : null}
-      <section>
-        <h2 className="mb-3 text-section font-semibold">Holds on running packages</h2>
-        <HoldsTable rows={holds.data ? running : undefined} loading={holds.loading} empty="No running packages" />
-      </section>
       <section>
         <h2 className="mb-3 text-section font-semibold">Top-up requests</h2>
         <DataTable rows={requests.data} loading={requests.loading} columns={reqColumns} rowKey={(t) => t.id} pageSize={8} caption="Top-up requests" empty={{ title: "No requests yet", description: "Request a top-up after you transfer money.", illustration: "signal" }} />
       </section>
+      <section>
+        <h2 className="mb-1 text-section font-semibold">Transactions</h2>
+        <p className="mb-3 text-small text-fg-2">Usage is charged per eSIM per day: estimated during the day, made final overnight.</p>
+        <DataTable rows={tx.data?.data} loading={tx.loading} columns={ledgerColumns({ wallet: false })} rowKey={(l) => l.id} pageSize={10} caption="Transactions" empty={{ title: "No transactions yet", description: "Top-ups and usage charges appear here.", illustration: "signal" }} />
+      </section>
 
       <GlassCard className="!p-0">
         <button className="flex w-full items-center justify-between px-6 py-4 text-left" onClick={() => setHowOpen((o) => !o)} aria-expanded={howOpen}>
-          <span className="text-section font-semibold">How holds and per-MB charging work</span>
+          <span className="text-section font-semibold">How credit and per-MB charging work</span>
           <ChevronDown className={`size-5 text-fg-3 transition-transform duration-500 ${howOpen ? "rotate-180" : ""}`} strokeWidth={1.5} />
         </button>
         {howOpen ? (
@@ -158,10 +151,10 @@ export function WalletClient() {
               <span className="font-medium text-fg">You pay for data used.</span> Each MB is charged at your price for the network the phone is on, so the same package can cost less in one country than another.
             </p>
             <p>
-              <span className="font-medium text-fg">A hold reserves the most a package can cost.</span> When you assign a package, its maximum cost (all its data on the dearest network) is set aside. Usage is charged from it; what&apos;s left is released when the package ends.
+              <span className="font-medium text-fg">Your wallet is prepaid credit.</span> Whatever you pay becomes credit. Nothing is set aside when you sell: all your eSIMs use data from the same credit as they go.
             </p>
             <p>
-              <span className="font-medium text-fg">Not enough available?</span> A new eSIM is still created but blocked until funded; an assigned package waits. Packages are funded oldest first when you top up.
+              <span className="font-medium text-fg">When the credit runs out, your eSIMs stop.</span> Running packages show &quot;Stopped: no credit&quot;, renewals pause and new sales are blocked. Usage the supplier reports after the stop is outstanding and is paid first from your next top-up; then everything resumes by itself.
             </p>
             <p>
               <span className="font-medium text-fg">Estimated, then final.</span> Usage is charged every 15 minutes as an estimate, then made exact each night from the supplier&apos;s report.
@@ -171,8 +164,8 @@ export function WalletClient() {
       </GlassCard>
 
       {wallet.data ? (
-        <Dialog open={requesting} onOpenChange={setRequesting}>
-          <DialogContent>{requesting ? <TopupRequestForm wallet={wallet.data} onDone={() => setRequesting(false)} /> : null}</DialogContent>
+        <Dialog open={requesting && canRequest} onOpenChange={setRequesting}>
+          <DialogContent>{requesting && canRequest ? <TopupRequestForm wallet={wallet.data} onDone={() => setRequesting(false)} /> : null}</DialogContent>
         </Dialog>
       ) : null}
       <ConfirmDialog

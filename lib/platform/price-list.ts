@@ -3,7 +3,9 @@
  * ranges shown on a country row. Display only: every price, profit and margin
  * comes from the API; these only pick the lowest and highest of them.
  */
-import { formatPerGb, formatPerMb } from "./money";
+import { numberLocale } from "@/lib/i18n/store";
+import { tr } from "@/lib/i18n/translate";
+import { formatMoney, formatPerGb, formatPerMb } from "./money";
 import type { PriceListRow } from "./types";
 
 export type Range = { min: number; max: number };
@@ -122,7 +124,7 @@ const same = (r: Range, eps: number) => r.max - r.min < eps;
 
 /** "€1.23" or "€1.23–€4.56" per GB, from per-MB prices. */
 export function formatGbRange(perMb: Range | null): string {
-  if (!perMb) return "Unavailable";
+  if (!perMb) return tr("Unavailable");
   const a = formatPerGb(perMb.min);
   const b = formatPerGb(perMb.max);
   return a === b ? a : `${a}–${b}`;
@@ -130,21 +132,21 @@ export function formatGbRange(perMb: Range | null): string {
 
 /** The same range per MB (4 significant digits). */
 export function formatMbRange(perMb: Range | null): string {
-  if (!perMb) return "Unavailable";
+  if (!perMb) return tr("Unavailable");
   const a = formatPerMb(perMb.min);
   const b = formatPerMb(perMb.max);
-  return a === b ? `${a} per MB` : `${a}–${b} per MB`;
+  return tr("{price} per MB", { price: a === b ? a : `${a}–${b}` });
 }
 
 /** Euro amounts per GB already in GB (profit): "€0.52" or "€0.52–€3.10". */
 export function formatEurRange(r: Range | null): string {
   if (!r) return "—";
-  const f = (n: number) => `${n < 0 ? "−" : ""}€${Math.abs(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const f = (n: number) => `${n < 0 ? "−" : ""}${formatMoney(Math.abs(n))}`;
   return same(r, 0.005) ? f(r.min) : `${f(r.min)}–${f(r.max)}`;
 }
 
 export function formatPercent(n: number | null | undefined): string {
-  return n === null || n === undefined ? "—" : `${n.toLocaleString("en-GB", { maximumFractionDigits: 1 })}%`;
+  return n === null || n === undefined ? "—" : `${n.toLocaleString(numberLocale(), { maximumFractionDigits: 1 })}%`;
 }
 
 export function formatPercentRange(r: Range | null): string {

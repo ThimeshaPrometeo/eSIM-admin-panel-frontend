@@ -11,16 +11,18 @@ import { StatusChip } from "@/components/platform/status-chip";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { esimsApi } from "@/lib/api/esims";
-import { formatDateTime, formatRelative } from "@/lib/platform/dates";
+import { formatDateTime } from "@/lib/platform/dates";
 import { formatMoney, toNumber } from "@/lib/platform/money";
 import { ORDER_STATUS, type OrderStatus } from "@/lib/platform/status";
 import type { Order } from "@/lib/platform/types";
+import { useI18n } from "@/lib/i18n";
 
 /** Orders (spec 8.6): new eSIMs and added plans, with their outcome. */
 export function OrdersClient() {
   const router = useRouter();
   const { isTenant } = usePermission();
   const params = useSearchParams();
+  const { t, name, relative } = useI18n();
   // ?status= from a dashboard link
   const [status, setStatus] = useState<OrderStatus | null>(() => {
     const st = params.get("status");
@@ -30,8 +32,8 @@ export function OrdersClient() {
   const [resellerId, setResellerId] = useState<string | null>(null);
   const { data, loading, error } = useResource(() => esimsApi.listOrders({ status, type, resellerId }), [status, type, resellerId]);
   const columns: Column<Order>[] = [
-    { id: "when", header: "Created", cell: (o) => <span title={formatDateTime(o.createdAt)}>{formatRelative(o.createdAt)}</span>, sortValue: (o) => o.createdAt, hideable: false },
-    { id: "type", header: "Type", cell: (o) => (o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package"), sortValue: (o) => o.type },
+    { id: "when", header: "Created", cell: (o) => <span title={formatDateTime(o.createdAt)}>{relative(o.createdAt, new Date())}</span>, sortValue: (o) => o.createdAt, hideable: false },
+    { id: "type", header: "Type", cell: (o) => t(o.type === "new_esim" ? "New eSIM" : o.type === "renewal" ? "Renewal" : "Assign package"), sortValue: (o) => o.type },
     {
       id: "esim",
       header: "eSIM",
@@ -44,10 +46,10 @@ export function OrdersClient() {
           <span className="text-fg-3">—</span>
         ),
     },
-    { id: "plan", header: "Package template", cell: (o) => o.planName, sortValue: (o) => o.planName },
-    ...(isTenant ? [{ id: "reseller", header: "Reseller", cell: (o: Order) => o.resellerName ?? <span className="text-fg-2">Direct</span>, sortValue: (o: Order) => o.resellerName ?? "" }] : []),
+    { id: "plan", header: "Package template", cell: (o) => name(o.planName), sortValue: (o) => o.planName },
+    ...(isTenant ? [{ id: "reseller", header: "Reseller", cell: (o: Order) => o.resellerName ?? <span className="text-fg-2">{t("Direct")}</span>, sortValue: (o: Order) => o.resellerName ?? "" }] : []),
     { id: "user", header: "By", cell: (o) => <span className="text-fg-2">{o.userName}</span>, sortValue: (o) => o.userName, defaultHidden: true },
-    { id: "hold", header: "Hold", align: "right", cell: (o) => formatMoney(o.holdAmount), sortValue: (o) => toNumber(o.holdAmount) },
+    { id: "expected", header: "Expected cost", align: "right", cell: (o) => formatMoney(o.expectedCost), sortValue: (o) => toNumber(o.expectedCost) },
     { id: "status", header: "Status", cell: (o) => <StatusChip status={ORDER_STATUS[o.status]} />, sortValue: (o) => o.status },
   ];
   return (

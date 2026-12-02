@@ -6,12 +6,12 @@
 import { ApiError } from "./errors";
 import { applyBuiltZones, CATALOGUE, forSponsor, NETWORK_BY_ID, networkProfileOf, sponsorCost, ZONE_BY_ID, zoneNetworks, zoneSponsor, type CatalogueZone } from "@/lib/demo/catalogue";
 import type { DPlan, DState } from "@/lib/demo/model";
-import { buyerPricePerMb, discountFor, holdFor, markupFor, planPerMbRange, pricePerMb, range, retailPricePerMb, type Buyer } from "@/lib/demo/pricing";
+import { buyerPricePerMb, discountFor, markupFor, planPerMbRange, pricePerMb, range, retailPricePerMb, type Buyer } from "@/lib/demo/pricing";
 import { packageDayLines } from "@/lib/demo/rating";
-import { planState, usedBytes } from "@/lib/demo/derive";
+import { ownerStopped, planState, usedBytes } from "@/lib/demo/derive";
 import { SPONSORS, SPONSOR_IDS, type SponsorId } from "@/lib/platform/sponsors";
 import { formatSpeed, isSellable, recurringSummary, statusChange, TEMPLATE_STATUS_LABEL, type TemplateInput, type TemplateStatus } from "@/lib/platform/template-form";
-import { holdSetter, priceStats, validateZone, type ZoneNetworkRow } from "@/lib/platform/zone-builder";
+import { priceStats, validateZone, type ZoneNetworkRow } from "@/lib/platform/zone-builder";
 import { formatPlanData } from "@/lib/platform/units";
 import { read, write } from "@/lib/demo/run";
 import { audit, authorize, nowIso, requireRole, type Caller } from "@/lib/demo/session";
@@ -100,14 +100,14 @@ export function zoneView(z: (typeof CATALOGUE.zones)[number]): Zone {
 }
 
 function soldCount(s: DState, planId: string) {
-  return s.orders.filter((o) => o.planId === planId && (o.status === "completed" || o.status === "awaiting_funds")).length;
+  return s.orders.filter((o) => o.planId === planId && o.status === "completed").length;
 }
 
 /** A package's place on the template's Packages tab. */
 function templatePackageState(s: DState, p: DState["packages"][number]): TemplatePackage["state"] {
   const st = planState(s, p);
   if (st === "ended" || st === "expired") return "ended";
-  if (st === "awaiting_funds" || st === "blocked_no_funds") return "awaiting_funds";
+  if (st === "stopped_no_credit") return "stopped";
   const r = p.renewalId ? s.renewals.find((x) => x.id === p.renewalId) : undefined;
   if (r && r.status === "running" && r.created === p.renewalIndex) return "renewing";
   return "active";
@@ -131,7 +131,6 @@ export function planView(s: DState, p: DPlan): Plan {
   const zone = ZONE_BY_ID.get(p.zoneId)!;
   const nets = zoneNetworks(p.zoneId);
   const cost = zoneCost(p.zoneId);
-  const defaultBuyerHold = cost ? (p.dataBytes / BYTES.MB) * cost.max * (1 + s.settings.defaultMarkupPercent / 100) : 0;
   const pkgs = s.packages.filter((x) => x.planId === p.id);
   const reach = templateReach(s, p.id);
   return {
@@ -155,8 +154,6 @@ export function planView(s: DState, p: DPlan): Plan {
     destinationList: p.destinationList,
     status: p.status,
     allowedResellerIds: p.allowedResellerIds,
-    holdOverride: p.holdOverride === null ? null : money(p.holdOverride),
-    defaultHold: money(defaultBuyerHold),
     countryCount: new Set(nets.filter((n) => isCountry(n.iso2)).map((n) => n.iso2)).size,
     networkCount: nets.length,
     costPerMb: cost,
@@ -172,8 +169,38 @@ export function planView(s: DState, p: DPlan): Plan {
 }
 
 /** A template as one buyer assigns it, in their prices. */
-export function catalogueItem(s: DState, p: DPlan, buyer: Buyer, rp?: DState["resellerPlans"][number]): CatalogueItem {
-  const r = planPerMbRange(s, p, buyer) ?? { min: 0, typical: 0, max: 0 };
+/** The price per MB a viewer sells at on a network. */
+export type PriceFn = (n: Network, p: DPlan) => number | null;
+
+/**
+ * What the Sell step prices with: resellers and assistants their own price,
+ * admins supplier cost (direct sale), staff the direct-sale customer price
+ * (retail markup), so nobody below admin sees supplier cost.
+ */
+export function sellPriceFn(c: Caller): PriceFn {
+  if (c.resellerId) {
+    const b = viewerBuyer(c);
+    return (n, p) => buyerPricePerMb(c.s, b, n, p.id);
+  }
+  if (c.u.role === "admin") return (n, p) => buyerPricePerMb(c.s, { kind: "house" }, n, p.id);
+  return (n, p) => retailPricePerMb(c.s, n, p.sponsor);
+}
+
+/**
+ * Expected cost of one package: its data × the viewer's typical (median) price
+ * per MB on the zone's networks in `iso2` (or across the zone), with the range.
+ * Null when there is no priced network there.
+ */
+export function expectedFor(p: Pick<DPlan, "zoneId" | "dataBytes">, price: (n: Network) => number | null, iso2: string | null): CatalogueItem["expected"] {
+  const nets = zoneNetworks(p.zoneId).filter((n) => !iso2 || n.iso2 === iso2);
+  const r = range(nets.map(price).filter((x): x is number => x !== null));
+  if (!r) return null;
+  return { iso2, perGb: { min: r.min * 1024, typical: r.typical * 1024, max: r.max * 1024 }, cost: money((p.dataBytes / BYTES.MB) * r.typical) };
+}
+
+export function catalogueItem(s: DState, p: DPlan, buyer: Buyer, rp?: DState["resellerPlans"][number], opts: { price?: PriceFn; country?: string | null } = {}): CatalogueItem {
+  const price = (n: Network) => (opts.price ? opts.price(n, p) : buyerPricePerMb(s, buyer, n, p.id));
+  const r = (opts.price ? range(zoneNetworks(p.zoneId).map(price).filter((x): x is number => x !== null)) : planPerMbRange(s, p, buyer)) ?? { min: 0, typical: 0, max: 0 };
   const mb = p.dataBytes / BYTES.MB;
   const nets = zoneNetworks(p.zoneId);
   return {
@@ -190,8 +217,8 @@ export function catalogueItem(s: DState, p: DPlan, buyer: Buyer, rp?: DState["re
     countries: [...new Set(nets.filter((n) => isPriced(n) && isCountry(n.iso2)).map((n) => n.iso2))].sort(),
     perGb: { min: r.min * 1024, typical: r.typical * 1024, max: r.max * 1024 },
     total: { min: money(r.min * mb), typical: money(r.typical * mb), max: money(r.max * mb) },
-    hold: money(holdFor(s, p, buyer)),
     sellingPrice: rp ? money(rp.sellingPrice) : null,
+    expected: expectedFor(p, price, opts.country ?? null),
   };
 }
 
@@ -202,24 +229,21 @@ export function mayAssign(p: DPlan, resellerId: string | null) {
 
 /**
  * The Review step's numbers (and the plan form before it): supplier cost
- * range, the calculated default hold (data × the zone's dearest price at the
- * default markup) or the override, and the price per MB for direct sales
+ * range, and the price per MB for direct sales
  * (retail markup) and for each reseller (markup and reseller-wide discount),
- * with each reseller's hold. Same formula as the price list and rating.
+ * Same formula as the price list and rating.
  */
-export function previewFor(s: DState, zoneId: string, dataBytes: number, holdOverride: number | null): PlanPricingPreview {
+export function previewFor(s: DState, zoneId: string, dataBytes: number): PlanPricingPreview {
   const sponsor = zoneSponsor(zoneId);
   const nets = zoneNetworks(zoneId);
   const pricedNets = nets.filter(isPriced);
   const cost = zoneCost(zoneId);
-  const mb = dataBytes / BYTES.MB;
-  const probe: DPlan = { id: "__preview", name: "", sponsor, zoneId, dataBytes, validityDays: 1, status: "available", priority: 1, destinationList: null, renewalsPaused: null, holdOverride, costEur: null, hotspot: true, throttling: null, recurring: null, allowedResellerIds: null, ocsId: null, createdAt: "" };
+  const probe: DPlan = { id: "__preview", name: "", sponsor, zoneId, dataBytes, validityDays: 1, status: "available", priority: 1, destinationList: null, renewalsPaused: null, costEur: null, hotspot: true, throttling: null, recurring: null, allowedResellerIds: null, ocsId: null, createdAt: "" };
   const resellers = s.resellers.map((r) => {
     const buyer: Buyer = { kind: "reseller", resellerId: r.id };
     const perMb = planPerMbRange(s, probe, buyer);
-    return { resellerId: r.id, name: r.companyName, status: r.status, perMb, hold: perMb || holdOverride !== null ? money(holdFor(s, probe, buyer)) : null };
+    return { resellerId: r.id, name: r.companyName, status: r.status, perMb };
   });
-  const activeHolds = resellers.filter((r) => r.status === "active" && r.hold !== null).map((r) => Number(r.hold));
   return {
     zoneId,
     sponsor,
@@ -233,8 +257,6 @@ export function previewFor(s: DState, zoneId: string, dataBytes: number, holdOve
     spreadRatio: cost ? cost.max / cost.min : null,
     spreadWarning: !!cost && cost.max / cost.min > s.settings.spreadWarningRatio,
     spreadThreshold: s.settings.spreadWarningRatio,
-    defaultHold: holdOverride !== null ? money(holdOverride) : cost ? money(mb * cost.max * (1 + s.settings.defaultMarkupPercent / 100)) : null,
-    holdRange: activeHolds.length ? { min: money(Math.min(...activeHolds)), max: money(Math.max(...activeHolds)) } : null,
     retail: range(pricedNets.map((n) => retailPricePerMb(s, n, sponsor)!)),
     resellers,
   };
@@ -574,7 +596,7 @@ export const demoCatalogue = {
       if (!p || (!tenant && (!c.resellerId || !mayAssign(p, c.resellerId)))) throw new ApiError(404, "NOT_FOUND");
       const nets = zoneNetworks(p.zoneId);
       const examples = tenant ? c.s.resellers.filter((r) => r.status === "active").slice(0, 3) : [];
-      const preview = previewFor(c.s, p.zoneId, p.dataBytes, p.holdOverride);
+      const preview = previewFor(c.s, p.zoneId, p.dataBytes);
       const own = (x: DState["packages"][number]) => tenant || c.s.esims.find((e) => e.id === x.esimId)?.resellerId === c.resellerId;
       const pkgs = c.s.packages.filter((x) => x.planId === p.id && own(x));
       const rows: TemplatePackage[] = pkgs
@@ -597,9 +619,9 @@ export const demoCatalogue = {
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const counts = { active: 0, awaiting_funds: 0, renewing: 0, ended: 0 };
+      const counts = { active: 0, stopped: 0, renewing: 0, ended: 0 };
       for (const r of rows) counts[r.state]++;
-      const shown = (["active", "renewing", "awaiting_funds", "ended"] as const).flatMap((st) => rows.filter((r) => r.state === st).slice(0, 100));
+      const shown = (["active", "renewing", "stopped", "ended"] as const).flatMap((st) => rows.filter((r) => r.state === st).slice(0, 100));
       // revenue and profit from the rated usage lines (the same rating as Profit and statements)
       let revenue = 0;
       let cost = 0;
@@ -619,14 +641,13 @@ export const demoCatalogue = {
         ? {
             active: series.filter((r) => r.status === "running").length,
             ended: series.filter((r) => r.status !== "running").length,
-            waitingForFunds: rows.filter((r) => r.state === "awaiting_funds").length,
+            paused: series.filter((r) => r.status === "running" && ownerStopped(c.s, r.resellerId)).length,
             runningSeries: series.filter((r) => r.status === "running").length,
             resellers: new Set(series.filter((r) => r.status === "running").map((r) => r.resellerId ?? "house")).size,
           }
         : null;
       const view = planView(c.s, p);
       const buyer = viewerBuyer(c);
-      const ownHold = tenant ? money(p.holdOverride ?? Number(view.defaultHold)) : money(holdFor(c.s, p, buyer));
       // estimate for one eSIM over the full commitment, at the typical network and the default markup
       const n = p.recurring ? (p.recurring.renewals ?? 12) : 1;
       const typicalCost = zoneCost(p.zoneId)?.typical ?? null;
@@ -650,7 +671,6 @@ export const demoCatalogue = {
           }))
           .sort((a, b) => a.country.localeCompare(b.country) || (a.costPerMb ?? a.pricePerMb ?? Infinity) - (b.costPerMb ?? b.pricePerMb ?? Infinity)),
         series: seriesStats,
-        holdPerPackage: ownHold,
         estimate,
         resellerPlans: c.s.resellerPlans.filter((rp) => rp.planId === p.id && rp.status === "active" && (tenant || rp.resellerId === c.resellerId)).length,
         unpriced: preview.unpriced,
@@ -659,7 +679,7 @@ export const demoCatalogue = {
           .filter((r) => tenant || r.id === c.resellerId)
           .map((r) => {
             const b: Buyer = { kind: "reseller", resellerId: r.id };
-            return { resellerId: r.id, name: r.companyName, status: r.status, allowed: !p.allowedResellerIds || p.allowedResellerIds.includes(r.id), perMb: planPerMbRange(c.s, p, b), hold: money(holdFor(c.s, p, b)) };
+            return { resellerId: r.id, name: r.companyName, status: r.status, allowed: !p.allowedResellerIds || p.allowedResellerIds.includes(r.id), perMb: planPerMbRange(c.s, p, b) };
           }),
         packages: { counts, rows: shown, revenue: tenant ? money(revenue) : null, profit: tenant ? money(revenue - cost) : null },
       };
@@ -670,8 +690,6 @@ export const demoCatalogue = {
         ...detail,
         costPerMb: mine,
         spreadRatio: null,
-        defaultHold: ownHold,
-        holdOverride: null,
         allowedResellerIds: null,
         ocsId: null,
         zoneId: "",
@@ -679,10 +697,10 @@ export const demoCatalogue = {
         renewalsPaused: p.renewalsPaused ? { reason: "", at: p.renewalsPaused.at, by: "" } : null,
       };
     }),
-  pricingPreview: (input: { zoneId: string; dataBytes: number; holdOverride: number | null }) =>
+  pricingPreview: (input: { zoneId: string; dataBytes: number }) =>
     read((): PlanPricingPreview => {
       const c = authorize("plans");
-      return previewFor(c.s, input.zoneId, input.dataBytes, input.holdOverride);
+      return previewFor(c.s, input.zoneId, input.dataBytes);
     }),
   /**
    * Admin: creates a template through the supplier API, or, when templates
@@ -711,8 +729,8 @@ export const demoCatalogue = {
       const p = c.s.plans.find((x) => x.id === id);
       if (!p) throw new ApiError(404, "NOT_FOUND");
       checkTemplate(input);
-      // our own fields (available to sell, resellers, hold) are saved here either way
-      const ours = { status: input.status, allowedResellerIds: input.allowedResellerIds, holdOverride: input.holdOverride };
+      // our own fields (available to sell, resellers) are saved here either way
+      const ours = { status: input.status, allowedResellerIds: input.allowedResellerIds };
       const supplierChanged = supplierKeys.some((k) => JSON.stringify(p[k]) !== JSON.stringify(templateFields(input)[k]));
       if (c.s.settings.templateWriteMethod === "ocs_portal" && supplierChanged) {
         Object.assign(p, ours);
@@ -732,16 +750,15 @@ export const demoCatalogue = {
       audit(c, "plan.updated", "plan", p.id, `Package template ${p.name} updated`, null);
       return { kind: "saved", plan: planView(c.s, p) };
     }),
-  /** Settings tab: our own fields only (which resellers may sell it, hold override). */
-  updatePlanSettings: (id: string, input: { allowedResellerIds: string[] | null; holdOverride: number | null }) =>
+  /** Settings tab: our own fields only (which resellers may sell it). */
+  updatePlanSettings: (id: string, input: { allowedResellerIds: string[] | null }) =>
     write((): Plan => {
       const c = authorize("plans", "manage");
       requireRole(c, "admin");
       const p = c.s.plans.find((x) => x.id === id);
       if (!p) throw new ApiError(404, "NOT_FOUND");
       if (input.allowedResellerIds && input.allowedResellerIds.length === 0) throw new ApiError(400, "VALIDATION", "Choose at least one reseller, or allow all.");
-      if (input.holdOverride !== null && !(input.holdOverride > 0)) throw new ApiError(400, "VALIDATION", "Enter a hold above €0.");
-      Object.assign(p, { allowedResellerIds: input.allowedResellerIds, holdOverride: input.holdOverride });
+      Object.assign(p, { allowedResellerIds: input.allowedResellerIds });
       audit(c, "plan.updated", "plan", p.id, `Package template ${p.name}: settings saved`, null);
       return planView(c.s, p);
     }),
@@ -816,12 +833,10 @@ export const demoCatalogue = {
           return { ...row, pricePerMb: row.costPerMb === null ? null : pricePerMb(row.costPerMb, markup, discount) };
         })
         .sort((a, b) => a.country.localeCompare(b.country) || (a.costPerMb ?? Infinity) - (b.costPerMb ?? Infinity));
-      const top = holdSetter(networks);
       const base = zoneRow(c.s, z);
       return {
         ...base,
         networks,
-        holdSetter: top ? { id: top.id, operator: top.operator, country: top.country, costPerMb: top.costPerMb! } : null,
         spreadWarning: !!base.perGb && base.perGb.spread > c.s.settings.spreadWarningRatio,
         spreadThreshold: c.s.settings.spreadWarningRatio,
         defaultMarkupPercent: c.s.settings.defaultMarkupPercent,
@@ -873,21 +888,20 @@ export const demoCatalogue = {
       audit(c, "zone.built", "zone", z.id, `Location zone ${z.name} built (${ids.length} networks)${input.fromZoneId ? `, new version of ${ZONE_BY_ID.get(input.fromZoneId)?.name}` : ""}`, null);
       return zoneRow(c.s, z);
     }),
-  /** "Move templates to this zone": each template's price range and hold change. Default: the templates on the zone it was built from. */
+  /** "Move templates to this zone": each template's price range change. Default: the templates on the zone it was built from. */
   previewMoveTemplates: (toZoneId: string, planIds?: string[]) =>
     read((): ZoneMovePreview => {
       const c = authorize("plans", "manage");
       const to = ZONE_BY_ID.get(toZoneId);
       if (!to) throw new ApiError(404, "NOT_FOUND");
       const picked = c.s.plans.filter((p) => (planIds ? planIds.includes(p.id) : to.builtFrom ? p.zoneId === to.builtFrom : false) && p.sponsor === to.sponsor && p.zoneId !== to.id);
-      const markup = c.s.settings.defaultMarkupPercent;
-      const side = (zoneId: string, p: DPlan) => {
+      const side = (zoneId: string) => {
         const cost = zoneCost(zoneId);
-        return { perGb: cost ? { min: cost.min * 1024, typical: cost.typical * 1024, max: cost.max * 1024 } : null, hold: money(p.holdOverride ?? (cost ? (p.dataBytes / BYTES.MB) * cost.max * (1 + markup / 100) : 0)) };
+        return { perGb: cost ? { min: cost.min * 1024, typical: cost.typical * 1024, max: cost.max * 1024 } : null };
       };
       return {
         toZone: { id: to.id, name: to.name },
-        templates: picked.map((p) => ({ id: p.id, name: p.name, status: p.status, fromZone: ZONE_BY_ID.get(p.zoneId)?.name ?? p.zoneId, before: side(p.zoneId, p), after: side(to.id, p), activePackages: templateReach(c.s, p.id).activePackages })),
+        templates: picked.map((p) => ({ id: p.id, name: p.name, status: p.status, fromZone: ZONE_BY_ID.get(p.zoneId)?.name ?? p.zoneId, before: side(p.zoneId), after: side(to.id), activePackages: templateReach(c.s, p.id).activePackages })),
       };
     }),
   /** Moves templates to a zone of the same sponsor (new packages use it; BB-41 for packages already sold). */
@@ -917,13 +931,14 @@ export const demoCatalogue = {
       const buyer = viewerBuyer(c);
       const q = filters.q?.trim().toLowerCase();
       const plans = c.s.plans.filter((p) => mayAssign(p, c.resellerId));
-      const items = plans.map((p) => catalogueItem(c.s, p, buyer));
+      const opts = { price: sellPriceFn(c), country: filters.country ?? null };
+      const items = plans.map((p) => catalogueItem(c.s, p, buyer, undefined, opts));
       const own = c.resellerId
         ? c.s.resellerPlans
             .filter((rp) => rp.resellerId === c.resellerId && rp.status === "active")
             .map((rp) => {
               const p = plans.find((x) => x.id === rp.planId);
-              return p ? catalogueItem(c.s, p, buyer, rp) : null;
+              return p ? catalogueItem(c.s, p, buyer, rp, opts) : null;
             })
             .filter((x): x is CatalogueItem => !!x)
         : [];
@@ -1073,7 +1088,6 @@ function templateFields(input: TemplateInput): Omit<DPlan, "id" | "ocsId" | "cre
     dataBytes: input.dataBytes,
     validityDays: input.validityDays,
     status: input.status,
-    holdOverride: input.holdOverride,
     costEur: input.costEur,
     hotspot: input.hotspot,
     throttling: input.throttling,

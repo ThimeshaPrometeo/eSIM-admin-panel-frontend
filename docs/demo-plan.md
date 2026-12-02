@@ -42,27 +42,30 @@ components; anything new is added there first.
 | `lib/demo/` store, PRNG, persistence, reset; seed catalogue (networks, demo zones, plans, prices) and people | Sign in (globe hero on the shader background), 2FA step, forced password change, 2FA set-up prompt |
 | `PlatformProvider`, `RouteGuard`; resource interfaces for auth, me, permissions | **⏸ Phase 2 review** (end of day) |
 
+Billing note: holds (reserves) and the funding queue were replaced by prepaid credit on 2026-12-02 (spec 2.1);
+the rows below describe the current model.
+
 ## Day 4: Phase 3 (demo pages, part 1)
 
 | Dev A | Dev B |
 |---|---|
 | Seed: eSIMs, packages, orders, usage (90 days), dashboard aggregates | **Dashboard** (compact globe + shader header, count-up stats, all charts, period/unit/reseller filters) |
 | **Resellers** list + detail (tabs, markup change, wallet top-up), **Discounts** (live preview) | **Coverage** (interactive globe ↔ country list, networks, prices) and **Price list** (exports) |
-| **Assistants / Team** with the permission matrix; switching role shows the effect | **Plans** (form with live hold, spread warning, unpriced zones) and **My plans** |
+| **Assistants / Team** with the permission matrix; switching role shows the effect | **Plans** (form with typical package cost, spread warning, unpriced zones) and **My plans** |
 | | **⏸ Phase 3 review** (end of day) |
 
 ## Day 5: Phase 4 (demo pages, part 2)
 
 | Dev A | Dev B |
 |---|---|
-| Seed: wallets, holds, ledger, top-up requests, receipts (invariant tests) | **eSIM list** (filters, CSV export) |
-| **Wallet** (reseller), **Wallets** (admin) + detail, **Transactions**, **Top-up requests** (request → approve, funding queue) | **eSIM detail** (eSIM card with tilt, install details, PIN/PUK, plans, usage chart, timeline, actions + dialogs) |
+| Seed: wallets (prepaid credit, one each of OK / Low / Critical / Stopped), ledger, top-up requests, receipts (invariant tests) | **eSIM list** (filters, CSV export) |
+| **Wallet** (reseller), **Wallets** (admin) + detail, **Transactions**, **Top-up requests** (request → approve; pays the outstanding amount first, then resumes a stopped wallet), **Credit alerts** tab | **eSIM detail** (eSIM card with tilt, install details, PIN/PUK, plans, usage chart, timeline, actions + dialogs) |
 
 ## Day 6: sell flow + demo script
 
 | Dev A | Dev B |
 |---|---|
-| Sell / Add plan store logic: holds, awaiting funds, blocked, outstanding refusal, daily limit, being verified, failed; idempotency key; tests | Sell / Add plan UI: stepper, plan cards, customer picker, activation, confirm states, result (eSIM card reveal) |
+| Sell / Add plan store logic: expected cost on the order, refused while the wallet is stopped (`NO_CREDIT`), daily limit, being verified, failed; idempotency key; tests | Sell / Add plan UI: stepper, plan cards, customer picker, activation, confirm states, result (eSIM card reveal) |
 | Order detail (target of "Being verified"), notifications bell and list | `docs/demo-script.md`; responsive and reduced-motion pass on every demo page; perf check (fps, bundles) |
 
 ## Day 7: rehearsal and polish ⏸
@@ -90,5 +93,5 @@ components; anything new is added there first.
 | 3D work (globe, shader) overruns | Fallbacks (static globe SVG, CSS gradient) are built first, so a page always has a finished look; 3D polish can continue on Day 6 |
 | Frame rate on weaker laptops | DPR cap, low-res shader target, demand rendering, pause off screen; measured at every review |
 | Design-system review takes more than a day | Dev A's platform work (Day 3 left column) can start early; pages wait |
-| Demo store money logic (holds, funding queue) | Tests first on Day 5; the sell flow on Day 6 reuses it |
+| Demo store money logic (credit, stop at the threshold, outstanding, automatic resume; `lib/demo/billing.ts`) | Tests first on Day 5; the sell flow on Day 6 reuses it |
 | Week is tight for 11 page groups | Order follows spec §15; anything unfinished stays "Coming soon" in the nav rather than half-built |

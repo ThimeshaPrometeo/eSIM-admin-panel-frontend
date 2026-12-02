@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { damp } from "@/lib/design/motion";
 import { UsageRing } from "./usage";
 import { useReducedMotion } from "./motion/use-reduced-motion";
+import { useI18n } from "@/lib/i18n";
 
 /**
  * The eSIM card (spec 7.5, signature element): a SIM-shaped card with a cut
@@ -27,6 +28,7 @@ export function EsimCard({
   statusLabel,
   className,
   tilt = true,
+  iccidAction,
 }: {
   iccid: string;
   planName: string;
@@ -37,8 +39,11 @@ export function EsimCard({
   statusLabel?: string;
   className?: string;
   tilt?: boolean;
+  /** Optional control next to the "ICCID" label (e.g. a copy button); it doesn't change the card's layout. */
+  iccidAction?: React.ReactNode;
 }) {
   const reduced = useReducedMotion();
+  const { t, locale } = useI18n();
   const stage = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const shine = useRef<HTMLDivElement>(null);
@@ -99,7 +104,8 @@ export function EsimCard({
 
   // Cut corner: top-right, like a SIM card. Shared by the edge and the body.
   const cut = "polygon(0 0, calc(100% - 44px) 0, 100% 44px, 100% 100%, 0 100%)";
-  const gb = (n: number) => `${(n / 1024 ** 3).toFixed(n < 10 * 1024 ** 3 ? 1 : 0)} GB`;
+  const digits = (n: number) => (n < 10 * 1024 ** 3 ? 1 : 0);
+  const gb = (n: number) => `${(n / 1024 ** 3).toLocaleString(locale, { minimumFractionDigits: digits(n), maximumFractionDigits: digits(n) })} GB`;
 
   return (
     <div ref={stage} className={cn("w-full max-w-[420px] [container-type:inline-size] [perspective:1100px]", className)} data-theme="dark">
@@ -169,14 +175,17 @@ export function EsimCard({
               <div className="flex min-w-0 flex-col gap-3">
                 <ChipContour />
                 <div className="min-w-0">
-                  <p className="text-[11px] text-fg-3">ICCID</p>
+                  <p className="relative w-fit text-[11px] text-fg-3">
+                    ICCID
+                    {iccidAction ? <span className="absolute left-full top-1/2 ml-0.5 -translate-y-1/2">{iccidAction}</span> : null}
+                  </p>
                   <p className="whitespace-nowrap font-mono tabular" style={{ fontSize: "clamp(10.5px, 3.55cqw, 15px)" }}>
                     {iccid.replace(/(.{4})(?!$)/g, "$1 ")}
                   </p>
                 </div>
               </div>
               <div className="shrink-0 rounded-[10px] bg-white p-1.5 shadow-[0_0_24px_-4px_var(--primary-glow)] [transform:translateZ(18px)]">
-                <QRCodeSVG value={lpa} size={72} level="M" bgColor="#ffffff" fgColor="#050a14" /* fixed: scanners need black on white */ title="Install QR code" />
+                <QRCodeSVG value={lpa} size={72} level="M" bgColor="#ffffff" fgColor="#050a14" /* fixed: scanners need black on white */ title={t("Install QR code")} />
               </div>
             </div>
           </div>

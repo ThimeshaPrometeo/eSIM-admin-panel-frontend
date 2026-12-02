@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -23,7 +24,8 @@ function DropdownMenuContent({ className, sideOffset = 6, ...props }: React.Comp
   );
 }
 
-function DropdownMenuItem({ className, destructive, ...props }: React.ComponentProps<typeof Menu.Item> & { destructive?: boolean }) {
+function DropdownMenuItem({ className, destructive, children, ...props }: React.ComponentProps<typeof Menu.Item> & { destructive?: boolean }) {
+  const { tn } = useI18n();
   return (
     <Menu.Item
       className={cn(
@@ -32,12 +34,19 @@ function DropdownMenuItem({ className, destructive, ...props }: React.ComponentP
         className,
       )}
       {...props}
-    />
+    >
+      {tn(children)}
+    </Menu.Item>
   );
 }
 
-function DropdownMenuLabel({ className, ...props }: React.ComponentProps<typeof Menu.Label>) {
-  return <Menu.Label className={cn("px-3 py-1.5 text-small text-fg-3", className)} {...props} />;
+function DropdownMenuLabel({ className, children, ...props }: React.ComponentProps<typeof Menu.Label>) {
+  const { tn } = useI18n();
+  return (
+    <Menu.Label className={cn("px-3 py-1.5 text-small text-fg-3", className)} {...props}>
+      {tn(children)}
+    </Menu.Label>
+  );
 }
 function DropdownMenuSeparator({ className, ...props }: React.ComponentProps<typeof Menu.Separator>) {
   return <Menu.Separator className={cn("my-1 h-px bg-border", className)} {...props} />;

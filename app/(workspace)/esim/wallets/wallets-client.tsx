@@ -9,6 +9,8 @@ import { useResource } from "@/hooks/use-resource";
 import { walletsApi } from "@/lib/api/wallets";
 import { formatMoney, toNumber } from "@/lib/platform/money";
 import { RESELLER_STATUS } from "@/lib/platform/status-labels";
+import { CREDIT_STATUS } from "@/lib/platform/status";
+import { creditTone, daysLeftShort } from "@/lib/platform/credit";
 import type { Wallet } from "@/lib/platform/types";
 
 /** Wallets (spec 8.18): every wallet including the house wallet. */
@@ -29,15 +31,14 @@ export function WalletsClient() {
       hideable: false,
     },
     { id: "status", header: "Status", cell: (w) => (w.kind === "house" ? <span className="text-fg-3">—</span> : <StatusChip status={RESELLER_STATUS[w.status]} />) },
-    { id: "available", header: "Available", align: "right", cell: (w) => <span className={w.lowBalance ? "font-medium text-warning" : "font-medium"}>{formatMoney(w.available)}</span>, sortValue: (w) => toNumber(w.available) },
-    { id: "balance", header: "Balance", align: "right", cell: (w) => formatMoney(w.balance), sortValue: (w) => toNumber(w.balance) },
-    { id: "held", header: "Held", align: "right", cell: (w) => formatMoney(w.reserved), sortValue: (w) => toNumber(w.reserved) },
+    { id: "credit", header: "Credit", align: "right", cell: (w) => <span className={`font-medium ${creditTone(w.creditStatus)}`}>{formatMoney(w.credit)}</span>, sortValue: (w) => toNumber(w.credit) },
+    { id: "days", header: "Days left", align: "right", cell: (w) => <span className="text-fg-2">{daysLeftShort(w.daysLeft, w.creditStatus)}</span>, sortValue: (w) => w.daysLeft ?? 1e9 },
+    { id: "creditStatus", header: "Credit status", cell: (w) => <StatusChip status={CREDIT_STATUS[w.creditStatus]} />, sortValue: (w) => w.creditStatus },
     { id: "outstanding", header: "Outstanding", align: "right", cell: (w) => (toNumber(w.outstanding) > 0 ? <span className="font-medium text-danger">{formatMoney(w.outstanding)}</span> : <span className="text-fg-3">—</span>), sortValue: (w) => toNumber(w.outstanding) },
-    { id: "waiting", header: "Waiting packages", align: "right", cell: (w) => (w.waitingPlans ? `${w.waitingPlans} · ${formatMoney(w.waitingAmount)}` : <span className="text-fg-3">—</span>), sortValue: (w) => w.waitingPlans },
   ];
   return (
     <FitPage>
-      <PageHeader title="Wallets" description="Every reseller wallet and the house wallet for direct sales. No wallet can go negative." />
+      <PageHeader title="Wallets" description="Every reseller's prepaid credit and the house wallet for direct sales. At the stop threshold a wallet's eSIMs stop until it's topped up." />
       <DataTable rows={data} loading={loading} error={error} columns={columns} rowKey={(w) => w.id} onRowClick={(w) => router.push(`/esim/wallets/${w.id}`)} defaultSort={{ id: "name" }} caption="Wallets" />
     </FitPage>
   );

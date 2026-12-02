@@ -21,21 +21,19 @@ describe("rating: one formula everywhere", () => {
     expect(n).toBeGreaterThan(1000);
   });
 
-  it("wallet ledgers equal the rated charges to the cent (minus what was never covered)", () => {
+  it("wallet ledgers equal the rated charges to the cent (taken from credit + recorded as outstanding)", () => {
     const rated = new Map<string, number>();
     forEachPackageDay(s, (_p, _d, _l, charge, owner) => rated.set(owner ?? "house", round2((rated.get(owner ?? "house") ?? 0) + charge)));
     for (const w of s.wallets) {
-      const ledger = round2(-s.ledger.filter((l) => l.walletId === w.id && l.type === "usage_charge").reduce((a, l) => a + l.amount, 0));
-      expect(ledger, w.id).toBeCloseTo(round2((rated.get(w.resellerId ?? "house") ?? 0) - w.outstanding), 2);
+      const ledger = round2(-s.ledger.filter((l) => l.walletId === w.id && (l.type === "usage_charge" || l.type === "usage_outstanding")).reduce((a, l) => a + l.amount, 0));
+      expect(ledger, w.id).toBeCloseTo(round2(rated.get(w.resellerId ?? "house") ?? 0), 2);
     }
   });
 
-  it("holds have used exactly their plan's charges", () => {
+  it("each package's stored charges are its rated charges", () => {
     for (const p of s.packages) {
-      const h = s.holds.find((x) => x.id === p.holdId)!;
       const c = packageCharges(s, p);
       expect(c.final + c.estimated).toBeCloseTo(p.chargedFinal + p.chargedEstimated, 2);
-      if (h.status !== "exhausted" && h.status !== "waiting") expect(h.used).toBeCloseTo(c.final + c.estimated, 2);
     }
   });
 

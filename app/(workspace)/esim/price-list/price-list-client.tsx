@@ -21,7 +21,8 @@ import { logDownload } from "@/lib/api/audit";
 import { catalogueApi } from "@/lib/api/catalogue";
 import { errorMessage } from "@/lib/api/errors";
 import { peopleApi } from "@/lib/api/people";
-import { formatDate, formatDateTime, formatRelative } from "@/lib/platform/dates";
+import { formatDate, formatDateTime } from "@/lib/platform/dates";
+import { useI18n } from "@/lib/i18n";
 import { formatPerGb } from "@/lib/platform/money";
 import { filterPriceRows, formatPercent, groupByCountry, type Sort } from "@/lib/platform/price-list";
 import type { PriceList } from "@/lib/platform/types";
@@ -35,6 +36,7 @@ import { HistoryTab } from "./price-tabs";
  * the supplier price history. Resellers and assistants: their own prices.
  */
 export function PriceListClient() {
+  const { t, relative } = useI18n();
   const { me } = usePlatform();
   const { isTenant, rules } = usePermission();
   const params = useSearchParams();
@@ -68,7 +70,7 @@ export function PriceListClient() {
           <>
             {data ? (
               <span className="text-small text-fg-3" title={formatDateTime(data.syncedAt)}>
-                {data.updateMethod === "csv_import" ? "Updated" : "Synced"} {formatRelative(data.syncedAt)} · version {data.version}
+                {t(data.updateMethod === "csv_import" ? "Updated {when} · version {n}" : "Synced {when} · version {n}", { when: relative(data.syncedAt, new Date()), n: data.version })}
               </span>
             ) : null}
             {canUpdate && data ? (
@@ -78,7 +80,7 @@ export function PriceListClient() {
                   Import price list (CSV)
                 </Button>
               ) : (
-                <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncPriceList(), { success: "Price list synced", description: "No prices changed." })}>
+                <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncPriceList(), { success: t("Price list synced"), description: t("No prices changed.") })}>
                   <RefreshCw strokeWidth={1.5} />
                   Sync now
                 </Button>
@@ -136,6 +138,7 @@ function PricesTab({
   const [simulate, setSimulate] = useState<SimulateTarget | null>(null);
   const [sending, setSending] = useState(false);
   const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
+  const { t } = useI18n();
 
   const zones = useMemo(() => [...new Set((list?.rows ?? []).flatMap((r) => r.zones))].sort(), [list]);
   const filtered = useMemo(() => (list ? filterPriceRows(list.rows, { q, zone, tech }) : null), [list, q, zone, tech]);
@@ -162,7 +165,7 @@ function PricesTab({
     [isOpen, q],
   );
 
-  const forName = list?.priceFor?.kind === "reseller" ? list.priceFor.name : list?.priceFor ? "Retail (direct sales)" : null;
+  const forName = list?.priceFor?.kind === "reseller" ? list.priceFor.name : list?.priceFor ? t("Retail (direct sales)") : null;
 
   const doExport = async (format: "xlsx" | "pdf") => {
     if (!me || !list || !filtered) return;
@@ -170,7 +173,7 @@ function PricesTab({
     try {
       await exportPriceList({ format, list, rows: filtered.rows, audience: isTenant ? "internal" : "reseller", forName, watermark: { fullName: me.fullName, username: me.username } });
       await logDownload("price_list", format);
-      toast.success(format === "xlsx" ? "Excel file downloaded" : "PDF downloaded");
+      toast.success(t(format === "xlsx" ? "Excel file downloaded" : "PDF downloaded"));
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -188,7 +191,7 @@ function PricesTab({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <SearchInput value={q} onChange={setQ} placeholder="Search country, network, MCC-MNC" />
-          <FilterSelect label="Sponsor" value={sponsor} onChange={onSponsor} all="All sponsors" options={SPONSORS.map((x) => ({ value: x.id, label: x.demoPrices ? `${x.id} (demo prices)` : x.id }))} className="sm:w-44" />
+          <FilterSelect label="Sponsor" value={sponsor} onChange={onSponsor} all="All sponsors" options={SPONSORS.map((x) => ({ value: x.id, label: x.demoPrices ? `${x.id} ${t("(demo prices)")}` : x.id }))} className="sm:w-44" />
           <FilterSelect label="Zone" value={zone} onChange={setZone} all="All zones" options={zones.map((z) => ({ value: z, label: z }))} className="sm:w-40" />
           <FilterSelect label="Technology" value={tech} onChange={setTech} all="Any technology" options={[{ value: "5g", label: "5G" }, { value: "4g", label: "4G" }]} className="sm:w-44" />
         </div>
@@ -235,8 +238,10 @@ function PricesTab({
       <p className="-mt-1 text-small text-fg-3">
         {list ? (
           <>
-            {countries} {countries === 1 ? "country" : "countries"} · {networks} networks · price per GB, hover a price for the price per MB.
-            {isTenant ? " Price = supplier × (1 + markup) × (1 − discount); a template-specific discount can lower a reseller's price on packages from that template." : " Unavailable networks have no price and can't be used."}
+            {t(countries === 1 ? "{n} country" : "{n} countries", { n: countries })} · {t("{n} networks", { n: networks })} · {t("price per GB, hover a price for the price per MB.")}{" "}
+            {isTenant
+              ? t("Price = supplier × (1 + markup) × (1 − discount); a template-specific discount can lower a reseller's price on packages from that template.")
+              : t("Unavailable networks have no price and can't be used.")}
           </>
         ) : (
           " "
@@ -256,16 +261,17 @@ function PricesTab({
 /** Admin/staff: whose prices the list shows, retail (direct sales) or one reseller. */
 function PriceForSelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
+  const { t } = useI18n();
   return (
     <label className="flex items-center gap-2 text-small font-medium text-fg-2">
-      Price for
+      {t("Price for")}
       <FilterSelect
         label="Price for"
         value={value}
         onChange={onChange}
         all="Retail (direct sales)"
         className="sm:w-60"
-        options={(resellers.data ?? []).map((r) => ({ value: r.id, label: r.status === "active" ? r.name : `${r.name} (suspended)` }))}
+        options={(resellers.data ?? []).map((r) => ({ value: r.id, label: r.status === "active" ? r.name : `${r.name} (${t("suspended")})` }))}
       />
     </label>
   );
@@ -273,43 +279,44 @@ function PriceForSelect({ value, onChange }: { value: string | null; onChange: (
 
 /** Countries priced, averages for the selected "Price for", and the latest supplier price update. */
 function SummaryStrip({ list, isTenant, forName, onOpenHistory }: { list: PriceList | undefined; isTenant: boolean; forName: string | null; onOpenHistory: (v: number | null) => void }) {
+  const { t } = useI18n();
   if (!list) return <Skeleton className="h-[68px] shrink-0" />;
   const s = list.summary;
   const u = list.latestUpdate;
   const update = (
-    <Stat label="Latest price update" sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : "No changes yet"}>
-      Version {u?.version ?? list.version}
+    <Stat label="Latest price update" sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : t("No changes yet")}>
+      {t("Version {n}", { n: u?.version ?? list.version })}
     </Stat>
   );
   return (
     <div className={`grid shrink-0 gap-2 ${isTenant ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2"}`} data-testid="price-summary">
-      <Stat label="Countries priced" sub={`${s.networksPriced} networks with a price`}>
+      <Stat label="Countries priced" sub={t("{n} networks with a price", { n: s.networksPriced })}>
         {s.countriesPriced}
       </Stat>
       {isTenant ? (
         <>
-          <Stat label="Average supplier price" sub="per GB, across networks">
+          <Stat label="Average supplier price" sub={t("per GB, across networks")}>
             {s.avgCostPerGb === null ? "—" : formatPerGb(s.avgCostPerGb / 1024)}
           </Stat>
           <Stat label="Average markup" sub={forName ?? ""}>
             {formatPercent(s.avgMarkupPercent)}
           </Stat>
-          <Stat label="Average margin" sub="profit ÷ price, after discount">
+          <Stat label="Average margin" sub={t("profit ÷ price, after discount")}>
             {formatPercent(s.avgMarginPercent)}
           </Stat>
           <button
             type="button"
             onClick={() => onOpenHistory(u?.version ?? null)}
             className="group rounded-card text-left outline-none focus-visible:outline-2 focus-visible:outline-primary"
-            aria-label={u ? `Latest price update: version ${u.version}, ${u.rises} up and ${u.falls} down. Open in History` : "Open price history"}
+            aria-label={u ? t("Latest price update: version {n}, {up} up and {down} down. Open in History", { n: u.version, up: u.rises, down: u.falls }) : t("Open price history")}
           >
             <Stat
               label="Latest price update"
               interactive
-              sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : "No changes yet"}
+              sub={u ? <>{formatDate(u.effectiveFrom)} · <UpDown rises={u.rises} falls={u.falls} /></> : t("No changes yet")}
               action={<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />}
             >
-              Version {u?.version ?? list.version}
+              {t("Version {n}", { n: u?.version ?? list.version })}
             </Stat>
           </button>
         </>
@@ -321,8 +328,9 @@ function SummaryStrip({ list, isTenant, forName, onOpenHistory }: { list: PriceL
 }
 
 function UpDown({ rises, falls }: { rises: number; falls: number }) {
+  const { t } = useI18n();
   return (
-    <span className="inline-flex items-center gap-1.5" aria-label={`${rises} up, ${falls} down`}>
+    <span className="inline-flex items-center gap-1.5" aria-label={t("{up} up, {down} down", { up: rises, down: falls })}>
       <span className="inline-flex items-center gap-0.5">
         <ArrowUp className="size-3 text-danger" strokeWidth={2} aria-hidden="true" />
         {rises}
@@ -336,10 +344,11 @@ function UpDown({ rises, falls }: { rises: number; falls: number }) {
 }
 
 function Stat({ label, sub, children, action, interactive }: { label: string; sub: ReactNode; children: ReactNode; action?: ReactNode; interactive?: boolean }) {
+  const { t } = useI18n();
   return (
     <div className={`glass-card flex h-full flex-col gap-0.5 !rounded-[14px] px-4 py-2.5 ${interactive ? "transition-colors group-hover:border-border-strong" : ""}`}>
       <span className="flex items-center justify-between gap-2 whitespace-nowrap text-small text-fg-2">
-        <span className="min-w-0 truncate">{label}</span>
+        <span className="min-w-0 truncate">{t(label)}</span>
         {action ? <span className="inline-flex shrink-0 items-center text-primary" aria-hidden="true">{action}</span> : null}
       </span>
       <span className="truncate text-section font-semibold tabular">{children}</span>

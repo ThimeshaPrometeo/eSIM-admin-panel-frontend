@@ -1,9 +1,12 @@
 /**
  * API errors (CONVENTIONS §10). The backend answers `{ error: { code,
  * message, details } }`; demo mode throws the same codes so error UI is
- * built once. `errorMessage` turns a code into plain words that say what
+ * built once. NO_CREDIT (sales blocked at the stop threshold) carries its
+ * own message with the credit and outstanding amount. `errorMessage` turns a code into plain words that say what
  * happened and how to fix it.
  */
+import { tr } from "@/lib/i18n/translate";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -28,16 +31,13 @@ const MESSAGES: Record<string, string> = {
   MFA_LOCKED: "Too many wrong codes. Wait a few minutes, then try again.",
   RATE_LIMITED: "Too many requests. Wait a few minutes, then try again.",
   RUNWAY_THRESHOLDS: "The critical number of days must be below the warning.",
+  CREDIT_THRESHOLDS: "Critical must be above 0% and below Low; Low can be at most 100%, and the stop threshold can't be below €0.",
   PASSWORD_TOO_SHORT: "Use at least 10 characters.",
   FORBIDDEN: "You don't have access to this.",
   NOT_FOUND: "We couldn't find that. It may have been removed, or it's outside your access.",
-  OUTSTANDING_BALANCE: "There's an outstanding amount on this wallet. New packages can't be assigned until it's paid with a top-up.",
-  ACTIVATION_REQUIRES_FUNDS: "Your wallet doesn't cover the hold, so only “On first use” activation is possible.",
   END_OF_LIFE_FINAL: "This eSIM is at end of life. Only the supplier can re-enable it.",
   DAILY_LIMIT_REACHED: "Today's sale limit is reached. Try again tomorrow.",
   SALE_CAP_REACHED: "The total sale cap is reached. Ask an administrator.",
-  INSUFFICIENT_AVAILABLE: "That would take the wallet below its held amount. Wallets can never go negative.",
-  INSUFFICIENT_FUNDS: "The wallet doesn't have enough available to grow the hold.",
   RESELLER_SUSPENDED: "This reseller is suspended, so nothing can be sold.",
   NOT_PENDING: "This request was already decided.",
   REACTIVATE_NOT_ALLOWED: "Only an administrator can lift this suspension.",
@@ -49,8 +49,9 @@ const MESSAGES: Record<string, string> = {
 };
 
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return MESSAGES[e.code] ?? e.message ?? "Something went wrong. Try again.";
-  return "Something went wrong. Try again.";
+  // in the interface language; a server message without an entry shows as sent
+  if (e instanceof ApiError) return tr(MESSAGES[e.code] ?? e.message ?? "Something went wrong. Try again.");
+  return tr("Something went wrong. Try again.");
 }
 
 /** Seconds to wait before retrying, from a 429 (`details.retryAfterSeconds`); null when not given. */

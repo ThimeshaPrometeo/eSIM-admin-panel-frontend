@@ -19,6 +19,7 @@ import { countryFlag } from "@/lib/platform/coverage";
 import { formatPerGb } from "@/lib/platform/money";
 import type { ImportedNetwork, PriceListImportPreview } from "@/lib/platform/types";
 import { exportPriceList } from "@/lib/price-list-export";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { PricingSimulator } from "./pricing-simulator";
 
@@ -28,6 +29,8 @@ export type SimulateTarget = { iso2: string; country: string; networkId: string 
 
 /** The pricing simulator in a side panel, pre-filled with a country or network and the selected "Price for". */
 export function SimulateSheet({ target, onClose }: { target: SimulateTarget | null; onClose: () => void }) {
+  const { t, country } = useI18n();
+  const place = target ? country(target.iso2, target.country) : "";
   return (
     <Sheet open={!!target} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-[min(600px,96vw)] overflow-y-auto">
@@ -35,10 +38,12 @@ export function SimulateSheet({ target, onClose }: { target: SimulateTarget | nu
           <>
             <div className="flex flex-col gap-1">
               <SheetTitle>
-                Simulate {countryFlag(target.iso2)} {target.network && !target.network.includes(target.country) ? `${target.network}, ${target.country}` : (target.network ?? target.country)}
+                {t("Simulate {name}", {
+                  name: `${countryFlag(target.iso2)} ${target.network && !target.network.includes(target.country) ? `${target.network}, ${place}` : (target.network ?? place)}`,
+                })}
               </SheetTitle>
               <SheetDescription>
-                {target.forName}. Change the reseller, network or amount to see the cost, price, profit and margin.
+                {t("{name}. Change the reseller, network or amount to see the cost, price, profit and margin.", { name: target.forName })}
               </SheetDescription>
             </div>
             <PricingSimulator
@@ -71,6 +76,7 @@ function SendForm({ initialResellerId, onDone }: { initialResellerId: string | n
   const [resellerId, setResellerId] = useState(initialResellerId ?? "");
   const [busy, setBusy] = useState<"xlsx" | "pdf" | null>(null);
   const name = resellers.data?.find((r) => r.id === resellerId)?.name ?? "";
+  const { t } = useI18n();
 
   const send = async (format: "xlsx" | "pdf") => {
     if (!me || !resellerId) return;
@@ -80,7 +86,7 @@ function SendForm({ initialResellerId, onDone }: { initialResellerId: string | n
       const forName = list.priceFor?.kind === "reseller" ? list.priceFor.name : name;
       await exportPriceList({ format, list, rows: list.rows, audience: "reseller", forName, watermark: { fullName: me.fullName, username: me.username } });
       await logDownload("price_list", `${resellerId}:${format}`);
-      toast.success(`Price list for ${forName} downloaded`, { description: format === "pdf" ? "Watermarked PDF, ready to send." : "Excel file, ready to send." });
+      toast.success(t("Price list for {name} downloaded", { name: forName }), { description: t(format === "pdf" ? "Watermarked PDF, ready to send." : "Excel file, ready to send.") });
       onDone();
     } catch (e) {
       toast.error(errorMessage(e));
@@ -98,13 +104,13 @@ function SendForm({ initialResellerId, onDone }: { initialResellerId: string | n
       <Field id={`${id}-r`} label="Reseller">
         <Select value={resellerId} onValueChange={setResellerId}>
           <SelectTrigger id={`${id}-r`}>
-            <SelectValue placeholder="Choose a reseller" />
+            <SelectValue placeholder={t("Choose a reseller")} />
           </SelectTrigger>
           <SelectContent>
             {(resellers.data ?? []).map((r) => (
               <SelectItem key={r.id} value={r.id}>
                 {r.name}
-                {r.status !== "active" ? " (suspended)" : ""}
+                {r.status !== "active" ? ` (${t("suspended")})` : ""}
               </SelectItem>
             ))}
           </SelectContent>
@@ -113,11 +119,11 @@ function SendForm({ initialResellerId, onDone }: { initialResellerId: string | n
       <DialogFooter>
         <Button variant="secondary" disabled={!resellerId || !!busy} onClick={() => send("xlsx")}>
           <SheetIcon strokeWidth={1.5} />
-          {busy === "xlsx" ? "Preparing…" : "Excel"}
+          {busy === "xlsx" ? t("Preparing…") : "Excel"}
         </Button>
         <Button disabled={!resellerId || !!busy} onClick={() => send("pdf")}>
           <FileDown strokeWidth={1.5} />
-          {busy === "pdf" ? "Preparing…" : "PDF"}
+          {busy === "pdf" ? t("Preparing…") : "PDF"}
         </Button>
       </DialogFooter>
     </>
@@ -141,6 +147,7 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
   const [preview, setPreview] = useState<PriceListImportPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const { run, pending } = useAction();
+  const { t, locale } = useI18n();
 
   const check = async () => {
     setLoading(true);
@@ -158,9 +165,7 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
       <>
         <DialogHeader>
           <DialogTitle>Import price list (CSV)</DialogTitle>
-          <DialogDescription>
-            The price list exported from the supplier portal, as CSV. You&apos;ll see what changes (networks added or removed, prices up or down) before anything is applied.
-          </DialogDescription>
+          <DialogDescription>The price list exported from the supplier portal, as CSV. You&apos;ll see what changes (networks added or removed, prices up or down) before anything is applied.</DialogDescription>
         </DialogHeader>
         <button
           type="button"
@@ -168,18 +173,22 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
           className="flex w-full flex-col items-center gap-2 rounded-card border border-dashed border-border-strong px-6 py-8 text-center transition-colors hover:border-primary hover:bg-surface-3/40 focus-visible:outline-2 focus-visible:outline-primary"
         >
           <FileUp className="size-6 text-fg-3" strokeWidth={1.5} />
-          <span className="text-body font-medium">{file ? file.name : "Choose a CSV file"}</span>
+          <span className="text-body font-medium">{file ? file.name : t("Choose a CSV file")}</span>
           <span className="text-small text-fg-3">
-            {file ? `${(file.size / 1024).toFixed(0)} KB · choose another` : defaultFile ? `Or continue without one to use the reference price list (${defaultFile}).` : "Columns: Country, ISO2, Operator, MCC-MNC, Data €/MB."}
+            {file
+              ? t("{size} KB · choose another", { size: (file.size / 1024).toFixed(0) })
+              : defaultFile
+                ? t("Or continue without one to use the reference price list ({file}).", { file: defaultFile })
+                : t("Columns: Country, ISO2, Operator, MCC-MNC, Data €/MB.")}
           </span>
         </button>
-        <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" aria-label="Price list CSV file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" aria-label={t("Price list CSV file")} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <DialogFooter>
           <Button variant="ghost" onClick={onDone}>
             Cancel
           </Button>
           <Button disabled={loading || (!file && !defaultFile)} onClick={check}>
-            {loading ? "Checking…" : "Preview changes"}
+            {t(loading ? "Checking…" : "Preview changes")}
           </Button>
         </DialogFooter>
       </>
@@ -190,9 +199,10 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Changes in {preview.fileName}</DialogTitle>
+        <DialogTitle>{t("Changes in {file}", { file: preview.fileName })}</DialogTitle>
         <DialogDescription>
-          {preview.networks.toLocaleString("en-GB")} networks in the file. {priceChanges || other ? "Check the changes, then apply them as a new price list version from today." : "Nothing changes: every network and price matches the current price list."}
+          {t("{n} networks in the file.", { n: preview.networks.toLocaleString(locale) })}{" "}
+          {t(priceChanges || other ? "Check the changes, then apply them as a new price list version from today." : "Nothing changes: every network and price matches the current price list.")}
         </DialogDescription>
       </DialogHeader>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -205,13 +215,14 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
         <div className="mt-4 max-h-[38dvh] overflow-y-auto rounded-control border border-border">
           <ChangeList title="Prices up" lines={preview.up.map((c) => ({ n: c, detail: <PriceMove from={c.oldCostPerMb} to={c.costPerMb!} pct={c.deltaPercent} /> }))} />
           <ChangeList title="Prices down" lines={preview.down.map((c) => ({ n: c, detail: <PriceMove from={c.oldCostPerMb} to={c.costPerMb!} pct={c.deltaPercent} /> }))} />
-          <ChangeList title="Networks added" lines={[...preview.added, ...preview.nowPriced].map((n) => ({ n, detail: n.costPerMb === null ? "No price" : `${formatPerGb(n.costPerMb)} per GB` }))} />
-          <ChangeList title="Networks removed or now unavailable" lines={[...preview.removed, ...preview.nowUnpriced].map((n) => ({ n, detail: n.costPerMb === null ? "Had no price" : `was ${formatPerGb(n.costPerMb)} per GB` }))} />
+          <ChangeList title="Networks added" lines={[...preview.added, ...preview.nowPriced].map((n) => ({ n, detail: n.costPerMb === null ? t("No price") : t("{price} per GB", { price: formatPerGb(n.costPerMb) }) }))} />
+          <ChangeList title="Networks removed or now unavailable" lines={[...preview.removed, ...preview.nowUnpriced].map((n) => ({ n, detail: n.costPerMb === null ? t("Had no price") : t("was {price} per GB", { price: formatPerGb(n.costPerMb) }) }))} />
         </div>
       ) : null}
       <p className="mt-3 text-small text-fg-3">
-        {preview.unchanged.toLocaleString("en-GB")} networks unchanged. Supplier prices change from today; usage on earlier days keeps the price of its day. Every price for resellers and direct sales follows through
-        their markup and discount.
+        {t("{n} networks unchanged. Supplier prices change from today; usage on earlier days keeps the price of its day. Every price for resellers and direct sales follows through their markup and discount.", {
+          n: preview.unchanged.toLocaleString(locale),
+        })}
       </p>
       <DialogFooter>
         <Button variant="ghost" onClick={() => setPreview(null)}>
@@ -222,9 +233,9 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
             disabled={pending}
             onClick={async () => {
               const r = await run(() => catalogueApi.applyPriceListImport(preview.token), {
-                success: (x) => (x.version ? `Price list imported as version ${x.version}` : "No prices changed"),
+                success: (x) => (x.version ? t("Price list imported as version {n}", { n: x.version }) : t("No prices changed")),
                 description: (x) =>
-                  `${x.applied} price${x.applied === 1 ? "" : "s"} changed.${x.skipped ? ` ${x.skipped} added or removed network${x.skipped === 1 ? " wasn't" : "s weren't"} applied.` : ""}`,
+                  `${t(x.applied === 1 ? "{n} price changed." : "{n} prices changed.", { n: x.applied })}${x.skipped ? ` ${t(x.skipped === 1 ? "{n} added or removed network wasn't applied." : "{n} added or removed networks weren't applied.", { n: x.skipped })}` : ""}`,
               });
               if (r.ok) onDone();
             }}
@@ -240,11 +251,12 @@ function ImportFlow({ defaultFile, onDone }: { defaultFile: string | null; onDon
 }
 
 function Tile({ icon, label, value }: { icon: ReactNode; label: string; value: number }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-1 rounded-control border border-border bg-surface-2/50 px-3 py-2.5">
       <span className="flex items-center gap-1.5 text-small text-fg-2">
         {icon}
-        {label}
+        {t(label)}
       </span>
       <span className={cn("text-section font-semibold tabular", !value && "text-fg-3")}>{value}</span>
     </div>
@@ -252,25 +264,27 @@ function Tile({ icon, label, value }: { icon: ReactNode; label: string; value: n
 }
 
 function PriceMove({ from, to, pct }: { from: number; to: number; pct: number }) {
+  const { locale } = useI18n();
   return (
     <span className="tabular">
-      <span className="text-fg-3">{formatPerGb(from)}</span> → {formatPerGb(to)} <span className={pct > 0 ? "text-danger" : "text-accent"}>({pct > 0 ? "+" : "−"}{Math.abs(pct).toFixed(1)}%)</span>
+      <span className="text-fg-3">{formatPerGb(from)}</span> → {formatPerGb(to)} <span className={pct > 0 ? "text-danger" : "text-accent"}>({pct > 0 ? "+" : "−"}{Math.abs(pct).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)</span>
     </span>
   );
 }
 
 function ChangeList({ title, lines }: { title: string; lines: { n: ImportedNetwork; detail: ReactNode }[] }) {
+  const { t, country } = useI18n();
   if (!lines.length) return null;
   return (
     <section>
       <h3 className="glass-pop sticky top-0 !rounded-none !border-x-0 !border-t-0 px-3 py-2 text-small font-medium text-fg-2">
-        {title} ({lines.length})
+        {t(title)} ({lines.length})
       </h3>
       <ul>
         {lines.map(({ n, detail }) => (
           <li key={`${n.iso2}-${n.operator}-${n.mccMnc}`} className="flex items-center justify-between gap-3 border-b border-border/60 px-3 py-2 text-body last:border-0">
             <span className="min-w-0 truncate">
-              {countryFlag(n.iso2)} {n.country} · {n.operator} <span className="font-mono text-small text-fg-3">{n.mccMnc}</span>
+              {countryFlag(n.iso2)} {country(n.iso2, n.country)} · {n.operator} <span className="font-mono text-small text-fg-3">{n.mccMnc}</span>
             </span>
             <span className="shrink-0 text-small">{detail}</span>
           </li>

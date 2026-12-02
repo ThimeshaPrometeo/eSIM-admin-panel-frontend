@@ -599,7 +599,7 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
         <div className="flex flex-col gap-3">
           {[
             { icon: <ShieldCheck className="size-4 text-accent" strokeWidth={1.5} />, title: "Top-up approved", body: "€500.00 added. Two waiting packages started." },
-            { icon: <CreditCard className="size-4 text-warning" strokeWidth={1.5} />, title: "Package waiting for funds", body: "3GB Italy starts when your wallet covers the €9.80 hold." },
+            { icon: <CreditCard className="size-4 text-warning" strokeWidth={1.5} />, title: "Credit is low", body: "€48.20 left, about 2 days at current usage. Top up before your eSIMs stop." },
             { icon: <Ban className="size-4 text-danger" strokeWidth={1.5} />, title: "Selling refused", body: "Pay the outstanding €14.37 first. Request a top-up." },
           ].map((t) => (
             <div key={t.title} className="glass-pop flex items-start gap-3 rounded-[14px] px-4 py-3.5">
@@ -631,7 +631,7 @@ function OverlaysDemo({ theme }: { theme: Theme }) {
         open={block}
         onOpenChange={setBlock}
         title="Block package"
-        description="The package stops using data until it's unblocked. The hold stays in place."
+        description="The package stops using data until it's unblocked."
         confirmLabel="Block package"
         destructive
         onConfirm={() => {

@@ -48,6 +48,7 @@ import {
 } from "@/lib/platform/template-form";
 import type { Plan, PriceRange, TemplateSaveResult } from "@/lib/platform/types";
 import { formatPlanData } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export { planToInput } from "@/lib/platform/template-input";
@@ -77,6 +78,7 @@ function WizardBody({ initial, onDone }: { initial: Plan | null; onDone: () => v
   const zones = useResource(() => catalogueApi.listZones(), ["zones"]);
   const settings = useResource(() => catalogueApi.getTemplateSettings(), ["template-settings"]);
   const { run, pending } = useAction();
+  const { t, name } = useI18n();
 
   const set = <K extends keyof TemplateFormValues>(k: K, value: TemplateFormValues[K]) => setV((x) => ({ ...x, [k]: value }));
   const errors = validateTemplate(v, zones.data ?? []);
@@ -92,7 +94,7 @@ function WizardBody({ initial, onDone }: { initial: Plan | null; onDone: () => v
     }
     const input = toTemplateInput(v);
     const r = await run(() => catalogueApi.createPlan(input), {
-      success: (res) => (res.kind === "ocs_portal" ? "Enter the template in the OCS portal" : input.status === "draft" ? "Template created as a draft" : "Template created"),
+      success: (res) => t(res.kind === "ocs_portal" ? "Enter the template in the OCS portal" : input.status === "draft" ? "Template created as a draft" : "Template created"),
     });
     if (!r.ok) return;
     if (r.result.kind === "ocs_portal") setGuide(r.result);
@@ -119,18 +121,18 @@ function WizardBody({ initial, onDone }: { initial: Plan | null; onDone: () => v
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{initial ? `Create a template like ${initial.name}` : "Create template"}</DialogTitle>
+        <DialogTitle>{initial ? t("Create a template like {name}", { name: name(initial.name) }) : "Create template"}</DialogTitle>
         <DialogDescription>
-          A prepaid package template, as in the supplier&apos;s OCS. Data only: calls and SMS are not used.
-          {settings.data?.writeMethod === "ocs_portal" ? " Templates are entered by hand in the OCS portal: you'll get the values to copy." : ""}
+          {t("A prepaid package template, as in the supplier's OCS. Data only: calls and SMS are not used.")}
+          {settings.data?.writeMethod === "ocs_portal" ? ` ${t("Templates are entered by hand in the OCS portal: you'll get the values to copy.")}` : ""}
         </DialogDescription>
       </DialogHeader>
 
       <div className="mt-1 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         {showAll ? (
-          <p className="text-small text-fg-3">Every section on one form.</p>
+          <p className="text-small text-fg-3">{t("Every section on one form.")}</p>
         ) : (
-          <nav aria-label="Steps" className="flex flex-wrap items-center gap-1">
+          <nav aria-label={t("Steps")} className="flex flex-wrap items-center gap-1">
             {TEMPLATE_STEPS.map((s, i) => {
               const done = i < idx;
               const current = s.id === step;
@@ -149,16 +151,16 @@ function WizardBody({ initial, onDone }: { initial: Plan | null; onDone: () => v
                   <span className={cn("grid size-5 place-items-center rounded-full text-[11px] tabular", done ? "bg-primary-solid text-white" : "border border-border-strong")}>
                     {done ? <Check className="size-3" strokeWidth={2.5} /> : i + 1}
                   </span>
-                  {s.label}
-                  {checked.has(s.id) && stepHasErrors(s.id) ? <span className="size-1.5 rounded-full bg-danger" aria-label="has errors" /> : null}
+                  {t(s.label)}
+                  {checked.has(s.id) && stepHasErrors(s.id) ? <span className="size-1.5 rounded-full bg-danger" aria-label={t("has errors")} /> : null}
                 </button>
               );
             })}
           </nav>
         )}
         <label className="flex items-center gap-2 text-small font-medium text-fg-2">
-          Show all fields
-          <Switch checked={showAll} onCheckedChange={setShowAll} aria-label="Show all fields" />
+          {t("Show all fields")}
+          <Switch checked={showAll} onCheckedChange={setShowAll} aria-label={t("Show all fields")} />
         </label>
       </div>
 
@@ -168,7 +170,7 @@ function WizardBody({ initial, onDone }: { initial: Plan | null; onDone: () => v
             {TEMPLATE_STEPS.map((s) => (
               <section key={s.id} aria-labelledby={`sec-${s.id}`}>
                 <h3 id={`sec-${s.id}`} className="mb-3 text-body font-semibold">
-                  {s.label}
+                  {t(s.label)}
                 </h3>
                 {sections[s.id]}
               </section>
@@ -206,6 +208,7 @@ function GeneralStep({ v, set, errors, zones }: StepProps & { zones: { id: strin
   const id = useId();
   const options = zones.filter((z) => !v.sponsor || z.sponsor === v.sponsor);
   const zone = zones.find((z) => z.id === v.zoneId);
+  const { t } = useI18n();
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <Field id={`${id}-name`} label="Template name" error={errors.name}>
@@ -227,7 +230,7 @@ function GeneralStep({ v, set, errors, zones }: StepProps & { zones: { id: strin
             {SPONSORS.map((s) => (
               <SelectItem key={s.id} value={s.id}>
                 {s.id}
-                {s.demoPrices ? " (demo prices)" : ""}
+                {s.demoPrices ? ` ${t("(demo prices)")}` : ""}
               </SelectItem>
             ))}
           </SelectContent>
@@ -242,27 +245,32 @@ function GeneralStep({ v, set, errors, zones }: StepProps & { zones: { id: strin
             {options.map((z) => (
               <SelectItem key={z.id} value={z.id}>
                 {z.name}
-                {z.demoZone ? " (demo zone)" : ""} · {z.countryCount} countries · {z.networkCount} networks
+                {z.demoZone ? ` ${t("(demo zone)")}` : ""} · {t("{n} countries", { n: z.countryCount })} · {t("{n} networks", { n: z.networkCount })}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         {zone ? (
           <p className="text-small text-fg-3" data-testid="zone-summary">
-            {zone.countryCount} countries · {zone.networkCount} networks
+            {t("{n} countries", { n: zone.countryCount })} · {t("{n} networks", { n: zone.networkCount })}
           </p>
         ) : null}
         {zone && zone.unpricedNetworks > 0 ? (
           <p role="status" className="text-small text-warning" data-testid="zone-unpriced-warning">
-            {zone.unpricedNetworks} network{zone.unpricedNetworks === 1 ? "" : "s"} in this zone {zone.unpricedNetworks === 1 ? "has" : "have"} no price. Usage there goes to the admin review list and is never charged at €0.
+            {t(
+              zone.unpricedNetworks === 1
+                ? "{n} network in this zone has no price. Usage there goes to the admin review list and is never charged at €0."
+                : "{n} networks in this zone have no price. Usage there goes to the admin review list and is never charged at €0.",
+              { n: zone.unpricedNetworks },
+            )}
           </p>
         ) : null}
       </Field>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${id}-priority`} className="flex items-center gap-1.5 text-small font-medium text-fg-2">
-          Priority
+          {t("Priority")}
           <Tooltip content="When an eSIM has several packages, this decides which is used first.">
-            <button type="button" aria-label="About Priority" className="text-fg-3 hover:text-fg">
+            <button type="button" aria-label={t("About Priority")} className="text-fg-3 hover:text-fg">
               <Info className="size-3.5" strokeWidth={1.75} />
             </button>
           </Tooltip>
@@ -272,9 +280,9 @@ function GeneralStep({ v, set, errors, zones }: StepProps & { zones: { id: strin
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${id}-cost`} className="flex items-center gap-1.5 text-small font-medium text-fg-2">
-          Cost (€) <span className="font-normal text-fg-3">(optional)</span>
+          {t("Cost (€)")} <span className="font-normal text-fg-3">{t("(optional)")}</span>
           <Tooltip content="Informational only; billing uses per-MB network prices.">
-            <button type="button" aria-label="About Cost (€)" className="text-fg-3 hover:text-fg">
+            <button type="button" aria-label={t("About Cost (€)")} className="text-fg-3 hover:text-fg">
               <Info className="size-3.5" strokeWidth={1.75} />
             </button>
           </Tooltip>
@@ -289,6 +297,7 @@ function GeneralStep({ v, set, errors, zones }: StepProps & { zones: { id: strin
 function TrafficStep({ v, set, errors }: StepProps) {
   const id = useId();
   const gb = Number(v.dataGb.replace(",", "."));
+  const { t, locale } = useI18n();
   return (
     <div className="grid gap-4 sm:grid-cols-3">
       <Field id={`${id}-hotspot`} label="Hotspot">
@@ -307,9 +316,9 @@ function TrafficStep({ v, set, errors }: StepProps) {
       </Field>
       <Field id={`${id}-data`} label="Data (GB)" error={errors.dataGb}>
         <Input id={`${id}-data`} inputMode="decimal" value={v.dataGb} onChange={(e) => set("dataGb", e.target.value.replace(/[^\d.,]/g, ""))} placeholder="10" aria-invalid={!!errors.dataGb} />
-        {!errors.dataGb && gb > 0 ? <p className="text-small text-fg-3 tabular">{gbToBytes(gb).toLocaleString("en-US")} bytes (1 GB = 1,073,741,824 bytes)</p> : null}
+        {!errors.dataGb && gb > 0 ? <p className="text-small text-fg-3 tabular">{t("{n} bytes (1 GB = {gb} bytes)", { n: gbToBytes(gb).toLocaleString(locale), gb: (1073741824).toLocaleString(locale) })}</p> : null}
       </Field>
-      <p className="text-small text-fg-3 sm:col-span-3">Calls and SMS (MOC, MTC, MO-SMS, MT-SMS) aren&apos;t used: data-only packages.</p>
+      <p className="text-small text-fg-3 sm:col-span-3">{t("Calls and SMS (MOC, MTC, MO-SMS, MT-SMS) aren't used: data-only packages.")}</p>
     </div>
   );
 }
@@ -317,25 +326,26 @@ function TrafficStep({ v, set, errors }: StepProps) {
 function ThrottlingStep({ v, setV, errors }: Omit<StepProps, "set"> & { setV: React.Dispatch<React.SetStateAction<TemplateFormValues>> }) {
   const id = useId();
   const row = (i: number, patch: Partial<{ percent: string; kbps: string }>) => setV((x) => ({ ...x, thresholds: x.thresholds.map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4">
       <label className="flex items-center justify-between gap-3 rounded-control border border-border px-3 py-2.5 text-body font-medium">
-        Throttling active
-        <Switch checked={v.throttlingOn} onCheckedChange={(on) => setV((x) => ({ ...x, throttlingOn: on }))} aria-label="Throttling active" />
+        {t("Throttling active")}
+        <Switch checked={v.throttlingOn} onCheckedChange={(on) => setV((x) => ({ ...x, throttlingOn: on }))} aria-label={t("Throttling active")} />
       </label>
       {v.throttlingOn ? (
         <>
           <div className="flex flex-col gap-2" data-testid="thresholds">
-            <p className="text-small text-fg-3">Up to {MAX_THRESHOLDS} thresholds, in rising order. At each % of the data used, the speed is limited.</p>
+            <p className="text-small text-fg-3">{t("Up to {n} thresholds, in rising order. At each % of the data used, the speed is limited.", { n: MAX_THRESHOLDS })}</p>
             {v.thresholds.map((r, i) => (
               <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-start gap-2">
-                <Field id={`${id}-p${i}`} label={`Threshold ${i + 1}: % of data used`} error={errors[`thresholds.${i}.percent`]}>
+                <Field id={`${id}-p${i}`} label={t("Threshold {n}: % of data used", { n: i + 1 })} error={errors[`thresholds.${i}.percent`]}>
                   <Input id={`${id}-p${i}`} inputMode="numeric" value={r.percent} onChange={(e) => row(i, { percent: e.target.value.replace(/\D/g, "") })} placeholder={String((i + 1) * 20 + 40)} />
                 </Field>
-                <Field id={`${id}-l${i}`} label={`Threshold ${i + 1}: speed limit`} error={errors[`thresholds.${i}.kbps`]}>
+                <Field id={`${id}-l${i}`} label={t("Threshold {n}: speed limit", { n: i + 1 })} error={errors[`thresholds.${i}.kbps`]}>
                   <Select value={r.kbps} onValueChange={(x) => row(i, { kbps: x })}>
                     <SelectTrigger id={`${id}-l${i}`}>
-                      <SelectValue placeholder="Choose a limit" />
+                      <SelectValue placeholder={t("Choose a limit")} />
                     </SelectTrigger>
                     <SelectContent>
                       {SPEED_LIMITS_KBPS.map((k) => (
@@ -350,7 +360,7 @@ function ThrottlingStep({ v, setV, errors }: Omit<StepProps, "set"> & { setV: Re
                   variant="ghost"
                   size="icon-sm"
                   className="mt-6"
-                  aria-label={`Remove threshold ${i + 1}`}
+                  aria-label={t("Remove threshold {n}", { n: i + 1 })}
                   disabled={v.thresholds.length === 1}
                   onClick={() => setV((x) => ({ ...x, thresholds: x.thresholds.filter((_, j) => j !== i) }))}
                 >
@@ -368,7 +378,7 @@ function ThrottlingStep({ v, setV, errors }: Omit<StepProps, "set"> & { setV: Re
           <Field id={`${id}-fail`} label="If the speed limit can't be applied" error={errors.onFail}>
             <Select value={v.onFail} onValueChange={(x) => setV((y) => ({ ...y, onFail: x as "keep" | "block" }))}>
               <SelectTrigger id={`${id}-fail`} aria-invalid={!!errors.onFail}>
-                <SelectValue placeholder="Choose" />
+                <SelectValue placeholder={t("Choose")} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="keep">Keep using without limit</SelectItem>
@@ -378,7 +388,7 @@ function ThrottlingStep({ v, setV, errors }: Omit<StepProps, "set"> & { setV: Re
           </Field>
         </>
       ) : (
-        <p className="text-body text-fg-3">No throttling: full speed until the data runs out.</p>
+        <p className="text-body text-fg-3">{t("No throttling: full speed until the data runs out.")}</p>
       )}
     </div>
   );
@@ -389,11 +399,12 @@ function RecurringStep({ v, set, errors }: StepProps) {
   const n = v.renewals.trim() === "" ? null : Number(v.renewals);
   const gb = Number(v.dataGb.replace(",", ".")) || 0;
   const days = Number(v.validityDays) || 0;
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4">
       <label className="flex items-center justify-between gap-3 rounded-control border border-border px-3 py-2.5 text-body font-medium">
-        Recurring
-        <Switch checked={v.recurringOn} onCheckedChange={(on) => set("recurringOn", on)} aria-label="Recurring" />
+        {t("Recurring")}
+        <Switch checked={v.recurringOn} onCheckedChange={(on) => set("recurringOn", on)} aria-label={t("Recurring")} />
       </label>
       {v.recurringOn ? (
         <>
@@ -419,22 +430,22 @@ function RecurringStep({ v, set, errors }: StepProps) {
           </div>
           <label className="flex items-center gap-2 text-body">
             <Checkbox checked={v.carryOver} onCheckedChange={(c) => set("carryOver", c === true)} />
-            Carry over unused data to the next package
+            {t("Carry over unused data to the next package")}
           </label>
           {!errors.every && !errors.renewals ? (
             <div className="rounded-control bg-surface-2/60 px-3 py-2 text-body" data-testid="recurring-summary">
               <p>{recurringSummary({ period: v.period, every: Number(v.every) || 1, renewals: n, carryOver: v.carryOver })}</p>
               {gb > 0 && days > 0 ? (
                 <p className="mt-1 text-small text-fg-2" data-testid="recurring-commitment">
-                  Total commitment: {totalCommitment({ period: v.period, every: Number(v.every) || 1, renewals: n, carryOver: v.carryOver }, gbToBytes(gb), days)}
+                  {t("Total commitment:")} {totalCommitment({ period: v.period, every: Number(v.every) || 1, renewals: n, carryOver: v.carryOver }, gbToBytes(gb), days)}
                 </p>
               ) : null}
             </div>
           ) : null}
-          <p className="text-small text-fg-3">Each renewal takes a new hold from the buyer&apos;s wallet, under the same funding rules as a new package.</p>
+          <p className="text-small text-fg-3">{t("Each renewal is charged per MB from the buyer's credit, like any package. While the buyer's credit is stopped, renewals pause and proceed after a top-up.")}</p>
         </>
       ) : (
-        <p className="text-body text-fg-3">One package; it doesn&apos;t renew.</p>
+        <p className="text-body text-fg-3">{t("One package; it doesn't renew.")}</p>
       )}
     </div>
   );
@@ -443,23 +454,30 @@ function RecurringStep({ v, set, errors }: StepProps) {
 function ReviewStep({ v, set, errors, zoneName }: StepProps & { zoneName: string }) {
   const id = useId();
   const dataBytes = gbToBytes(Number(v.dataGb.replace(",", ".")) || 0);
-  const override = v.holdOverrideOn && Number(v.holdOverride) > 0 ? Number(v.holdOverride) : null;
-  const preview = useResource(() => catalogueApi.pricingPreview({ zoneId: v.zoneId, dataBytes, holdOverride: override }), [v.zoneId, dataBytes, override], !!v.zoneId && dataBytes > 0);
+  const preview = useResource(() => catalogueApi.pricingPreview({ zoneId: v.zoneId, dataBytes }), [v.zoneId, dataBytes], !!v.zoneId && dataBytes > 0);
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
   const p = preview.data;
-  const gbRange = (r: PriceRange | null) => (r ? (r.min === r.max ? `${formatPerGb(r.min)}/GB` : `${formatPerGb(r.min)}–${formatPerGb(r.max)}/GB`) : "No priced networks");
+  const { t, locale } = useI18n();
+  const gbRange = (r: PriceRange | null) => (r ? (r.min === r.max ? `${formatPerGb(r.min)}/GB` : `${formatPerGb(r.min)}–${formatPerGb(r.max)}/GB`) : t("No priced networks"));
   const thresholds = v.thresholds.filter((r) => r.percent && r.kbps);
   const values: [string, string][] = [
     ["Template name", v.name || "-"],
     ["eSIM sponsor", v.sponsor || "-"],
     ["Priority", v.priority || "-"],
-    ["Location zone", `${zoneName}${p ? ` · ${p.countryCount} countries · ${p.networks.length} networks` : ""}`],
-    ["Cost (€)", v.costEur ? `€${Number(v.costEur.replace(",", ".")).toFixed(2)} (informational)` : "-"],
-    ["Hotspot", v.hotspot ? "Allowed" : "Blocked"],
+    ["Location zone", `${zoneName}${p ? ` · ${t("{n} countries", { n: p.countryCount })} · ${t("{n} networks", { n: p.networks.length })}` : ""}`],
+    ["Cost (€)", v.costEur ? t("{amount} (informational)", { amount: formatMoney(Number(v.costEur.replace(",", "."))) }) : "-"],
+    ["Hotspot", t(v.hotspot ? "Allowed" : "Blocked")],
     ["Valid (days)", v.validityDays || "-"],
-    ["Data", dataBytes > 0 ? `${formatPlanData(dataBytes)} (${dataBytes.toLocaleString("en-US")} bytes)` : "-"],
-    ["Throttling", v.throttlingOn ? `${thresholds.map((t) => `${t.percent}% → ${formatSpeed(Number(t.kbps))}`).join(", ") || "-"}; ${v.onFail === "block" ? "block the package" : v.onFail === "keep" ? "keep using without limit" : "-"} if it can't be applied` : "Off"],
-    ["Recurring", v.recurringOn ? recurringSummary({ period: v.period, every: Number(v.every) || 1, renewals: v.renewals ? Number(v.renewals) : null, carryOver: v.carryOver }) : "Off"],
+    ["Data", dataBytes > 0 ? `${formatPlanData(dataBytes)} (${t("{n} bytes", { n: dataBytes.toLocaleString(locale) })})` : "-"],
+    [
+      "Throttling",
+      v.throttlingOn
+        ? t(v.onFail === "block" ? "{limits}; block the package if it can't be applied" : v.onFail === "keep" ? "{limits}; keep using without limit if it can't be applied" : "{limits}; - if it can't be applied", {
+            limits: thresholds.map((x) => `${x.percent}% → ${formatSpeed(Number(x.kbps))}`).join(", ") || "-",
+          })
+        : t("Off"),
+    ],
+    ["Recurring", v.recurringOn ? recurringSummary({ period: v.period, every: Number(v.every) || 1, renewals: v.renewals ? Number(v.renewals) : null, carryOver: v.carryOver }) : t("Off")],
   ];
   const chosen = v.resellers === "all" ? null : v.resellers;
   return (
@@ -467,55 +485,46 @@ function ReviewStep({ v, set, errors, zoneName }: StepProps & { zoneName: string
       <dl className="grid gap-x-6 gap-y-2 rounded-control border border-border p-4 sm:grid-cols-2">
         {values.map(([k, val]) => (
           <div key={k} className="min-w-0">
-            <dt className="text-small text-fg-3">{k}</dt>
+            <dt className="text-small text-fg-3">{t(k)}</dt>
             <dd className="text-body">{val}</dd>
           </div>
         ))}
       </dl>
 
-      <section aria-labelledby={`${id}-hold`} className="grid gap-4 sm:grid-cols-2">
+      <section aria-labelledby={`${id}-cost`} className="grid gap-4 sm:grid-cols-2">
         <div>
-          <h4 id={`${id}-hold`} className="mb-1 text-small font-medium text-fg-2">
-            Hold per package
+          <h4 id={`${id}-cost`} className="mb-1 text-small font-medium text-fg-2">
+            {t("Typical supplier cost per package")}
           </h4>
-          <p className="text-body" data-testid="review-hold">
-            {!p ? "-" : override !== null ? <span className="font-semibold tabular">{formatMoney(String(override))} (override)</span> : <><span className="font-semibold tabular">{p.defaultHold ? formatMoney(p.defaultHold) : "-"}</span> <span className="text-fg-3">calculated at the default markup</span></>}
+          <p className="text-body" data-testid="review-typical">
+            {p?.costPerMb && dataBytes > 0 ? <span className="font-semibold tabular">{formatMoney(String((dataBytes / 1048576) * p.costPerMb.typical))}</span> : "-"}{" "}
+            <span className="text-fg-3">{t("at the median network")}</span>
           </p>
-          {p?.holdRange && override === null ? <p className="text-small text-fg-3 tabular">{formatMoney(p.holdRange.min)}–{formatMoney(p.holdRange.max)} across active resellers</p> : null}
-          <label className="mt-3 flex items-center gap-2 text-small font-medium text-fg-2">
-            <Switch checked={v.holdOverrideOn} onCheckedChange={(x) => set("holdOverrideOn", x)} aria-label="Hold override" />
-            Hold override
-          </label>
-          {v.holdOverrideOn ? (
-            <div className="mt-2">
-              <Input aria-label="Hold amount in EUR" inputMode="decimal" value={v.holdOverride} onChange={(e) => set("holdOverride", e.target.value.replace(/[^\d.]/g, ""))} placeholder="Amount in EUR" aria-invalid={!!errors.holdOverride} />
-              {errors.holdOverride ? <p className="mt-1 text-small text-danger">{errors.holdOverride}</p> : null}
-            </div>
-          ) : null}
+          <p className="mt-2 text-small text-fg-3">{t("Nothing is reserved when it's sold: usage is charged per MB from the buyer's prepaid credit, and every eSIM of a buyer stops when their credit runs out.")}</p>
           {p?.spreadWarning ? (
             <p className="mt-3 flex items-start gap-2 text-small text-fg-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.5} />
-              Large price spread ({p.spreadRatio!.toFixed(0)}×): the calculated hold is sized for the dearest network. Consider an override.
+              {t("Large price spread ({n}×): the same data costs much more on the dearest networks, so credit runs out faster there.", { n: p.spreadRatio!.toFixed(0) })}
             </p>
           ) : null}
         </div>
         <div>
-          <h4 className="mb-1 text-small font-medium text-fg-2">Price per GB</h4>
+          <h4 className="mb-1 text-small font-medium text-fg-2">{t("Price per GB")}</h4>
           <table className="w-full text-small" data-testid="review-prices">
             <tbody>
               <tr className="border-b border-border/60">
-                <td className="py-1 text-fg-3">Supplier cost</td>
+                <td className="py-1 text-fg-3">{t("Supplier cost")}</td>
                 <td className="py-1 text-right tabular">{p ? gbRange(p.costPerMb) : "-"}</td>
               </tr>
               <tr className="border-b border-border/60">
-                <td className="py-1">Retail (direct sales)</td>
+                <td className="py-1">{t("Retail (direct sales)")}</td>
                 <td className="py-1 text-right tabular">{p ? gbRange(p.retail) : "-"}</td>
               </tr>
               {(p?.resellers ?? []).map((r) => (
                 <tr key={r.resellerId} className="border-b border-border/60 last:border-0">
                   <td className="py-1">
                     {r.name}
-                    {r.status !== "active" ? <span className="text-fg-3"> (suspended)</span> : null}
+                    {r.status !== "active" ? <span className="text-fg-3"> ({t("suspended")})</span> : null}
                   </td>
                   <td className="py-1 text-right tabular">{gbRange(r.perMb)}</td>
                 </tr>
@@ -528,7 +537,7 @@ function ReviewStep({ v, set, errors, zoneName }: StepProps & { zoneName: string
       <section className="flex flex-col gap-3 rounded-control border border-border p-4">
         <div>
           <p id={`${id}-status`} className="mb-2 text-small font-medium text-fg-2">
-            Status
+            {t("Status")}
           </p>
           <div role="radiogroup" aria-labelledby={`${id}-status`} className="grid gap-2 sm:grid-cols-2">
             {STATUS_CHOICES.map((c) => (
@@ -543,17 +552,17 @@ function ReviewStep({ v, set, errors, zoneName }: StepProps & { zoneName: string
                   v.status === c.value ? "border-primary bg-[color-mix(in_oklab,var(--primary)_10%,transparent)]" : "border-border hover:bg-surface-3/40",
                 )}
               >
-                <span className="text-body font-medium">{c.label}</span>
-                <span className="text-small text-fg-3">{c.hint}</span>
+                <span className="text-body font-medium">{t(c.label)}</span>
+                <span className="text-small text-fg-3">{t(c.hint)}</span>
               </button>
             ))}
           </div>
         </div>
         <div>
-          <p className="mb-2 text-small font-medium text-fg-2">Which resellers may sell it</p>
+          <p className="mb-2 text-small font-medium text-fg-2">{t("Which resellers may sell it")}</p>
           <label className="mb-2 flex items-center gap-2 text-body">
             <Checkbox checked={chosen === null} onCheckedChange={(c) => set("resellers", c === true ? "all" : [])} />
-            All resellers
+            {t("All resellers")}
           </label>
           {chosen !== null ? (
             <div className="grid gap-1.5 sm:grid-cols-2">
@@ -561,7 +570,7 @@ function ReviewStep({ v, set, errors, zoneName }: StepProps & { zoneName: string
                 <label key={r.id} className="flex items-center gap-2 text-body">
                   <Checkbox checked={chosen.includes(r.id)} onCheckedChange={(c) => set("resellers", c === true ? [...chosen, r.id] : chosen.filter((x) => x !== r.id))} />
                   {r.name}
-                  {r.status !== "active" ? <span className="text-small text-fg-3">(suspended)</span> : null}
+                  {r.status !== "active" ? <span className="text-small text-fg-3">({t("suspended")})</span> : null}
                 </label>
               ))}
             </div>
@@ -580,19 +589,20 @@ const STATUS_CHOICES: { value: TemplateFormValues["status"]; label: string; hint
 
 /** Guide mode: the values to enter in the OCS portal, then "Sync from OCS". */
 function OcsGuide({ guide, onDone }: { guide: Extract<TemplateSaveResult, { kind: "ocs_portal" }>; onDone: () => void }) {
+  const { t } = useI18n();
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Create {guide.templateName} in the OCS portal</DialogTitle>
+        <DialogTitle>{t("Create {name} in the OCS portal", { name: guide.templateName })}</DialogTitle>
         <DialogDescription>Create the template in the OCS portal (Prepaid package management) with these values, then press Sync from OCS.</DialogDescription>
       </DialogHeader>
       <dl className="mt-3 flex min-h-0 flex-col divide-y divide-border overflow-y-auto rounded-control border border-border" data-testid="ocs-guide">
         {guide.values.map((x) => (
           <div key={x.label} className="flex items-center justify-between gap-3 px-3 py-2">
-            <dt className="text-small text-fg-3">{x.label}</dt>
+            <dt className="text-small text-fg-3">{t(x.label)}</dt>
             <dd className="flex min-w-0 items-center gap-2 text-right text-body">
               <span className="truncate">{x.value}</span>
-              <CopyButton value={x.value} label={`Copy ${x.label}`} />
+              <CopyButton value={x.value} label={t("Copy {name}", { name: x.label })} />
             </dd>
           </div>
         ))}

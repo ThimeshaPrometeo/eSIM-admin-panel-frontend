@@ -7,6 +7,7 @@ import { formatPerGb } from "@/lib/platform/money";
 import type { StatusInfo } from "@/lib/platform/status";
 import { TEMPLATE_STATUS_LABEL, type TemplateStatus } from "@/lib/platform/template-form";
 import type { PriceStats } from "@/lib/platform/zone-builder";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** Small shared pieces of the Location zones pages. */
@@ -38,7 +39,8 @@ export function FactChip({ children, tone, className }: { children: React.ReactN
 
 /** €/GB as "€0.44–€2.65 · median €0.73" (stats are already per GB). */
 export function PerGbRange({ stats, spreadThreshold, className }: { stats: PriceStats | null; spreadThreshold?: number; className?: string }) {
-  if (!stats) return <span className={cn("text-fg-3", className)}>No price</span>;
+  const { t } = useI18n();
+  if (!stats) return <span className={cn("text-fg-3", className)}>{t("No price")}</span>;
   const same = Math.abs(stats.max - stats.min) < 0.005;
   const wide = spreadThreshold !== undefined && stats.spread > spreadThreshold;
   return (
@@ -46,14 +48,14 @@ export function PerGbRange({ stats, spreadThreshold, className }: { stats: Price
       <span className="inline-flex items-center gap-1">
         {same ? formatPerGb(stats.min / 1024) : `${formatPerGb(stats.min / 1024)}–${formatPerGb(stats.max / 1024)}`}
         {wide ? (
-          <Tooltip content={`The most expensive network costs ${stats.spread.toFixed(0)} times the cheapest. The reserve per package is sized for the most expensive one.`}>
-            <button type="button" aria-label={`Large price spread: ${stats.spread.toFixed(0)} times`} className="text-warning">
+          <Tooltip content={t("The most expensive network costs {n} times the cheapest: the same data costs that much more there, so credit runs out faster on it.", { n: stats.spread.toFixed(0) })}>
+            <button type="button" aria-label={t("Large price spread: {n} times", { n: stats.spread.toFixed(0) })} className="text-warning">
               <AlertTriangle className="size-3.5" strokeWidth={1.75} />
             </button>
           </Tooltip>
         ) : null}
       </span>
-      {same ? null : <span className="text-small text-fg-3">median {formatPerGb(stats.median / 1024)}</span>}
+      {same ? null : <span className="text-small text-fg-3">{t("median {price}", { price: formatPerGb(stats.median / 1024) })}</span>}
     </span>
   );
 }

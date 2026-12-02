@@ -73,7 +73,7 @@ export function InvoicesClient() {
         title="Invoices"
         description={
           isTenant
-            ? "Monthly statements per reseller (per-MB usage charges per package per day, top-ups, released holds), top-up receipts and direct-sale invoices. Numbers run in order per type and year; issued documents never change."
+            ? "Monthly statements per reseller (per-MB usage charges per package per day, top-ups, outstanding usage after a stop), top-up receipts and direct-sale invoices. Numbers run in order per type and year; issued documents never change."
             : "Your monthly statements and top-up receipts. Every PDF carries a “Downloaded by” watermark."
         }
       />

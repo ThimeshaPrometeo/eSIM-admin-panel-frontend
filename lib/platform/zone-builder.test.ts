@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countryExtremes, defaultHold, filterBuilderNetworks, holdSetter, priceStats, reserveAdvice, validateZone, zoneSummary, type ZoneNetworkRow } from "./zone-builder";
+import { countryExtremes, filterBuilderNetworks, priceStats, typicalCost, validateZone, zoneSummary, type ZoneNetworkRow } from "./zone-builder";
 
 const net = (id: string, operator: string, costPerMb: number | null, extra: Partial<ZoneNetworkRow> = {}): ZoneNetworkRow => ({
   id,
@@ -28,11 +28,11 @@ describe("zone price statistics and the default hold", () => {
     expect(priceStats([net("x", "X", null)])).toBeNull();
   });
 
-  it("the most expensive network sets the default hold: data × dearest €/MB × (1 + markup)", () => {
-    expect(holdSetter(ITALY)?.operator).toBe("TIM Italy");
-    // Italy template: 30 GB at TIM's €0.002584/MB and the 25% default markup
-    expect(defaultHold(ITALY, 30 * 1073741824, 25)).toBe(99.23);
-    expect(defaultHold([net("x", "X", null)], 1073741824, 25)).toBeNull();
+  it("a typical package costs data × the median €/MB × (1 + markup), never the dearest network", () => {
+    const median = priceStats(ITALY)!.median / 1024;
+    expect(typicalCost(ITALY, 30 * 1073741824, 25)).toBe(Math.round(30 * 1024 * median * 1.25 * 100) / 100);
+    expect(typicalCost(ITALY, 30 * 1073741824, 25)!).toBeLessThan(30 * 1024 * 0.002584 * 1.25);
+    expect(typicalCost([net("x", "X", null)], 1073741824, 25)).toBeNull();
   });
 
   it("marks the cheapest and the most expensive network per country", () => {
@@ -51,13 +51,11 @@ describe("zone builder", () => {
     expect(filterBuilderNetworks(ALL, { excludeUnpriced: true }).map((n) => n.id)).not.toContain("frnone");
   });
 
-  it("the live summary counts countries, networks, unpriced ones, the price range and a sample hold", () => {
+  it("the live summary counts countries, networks, unpriced ones, the price range and a typical sample package", () => {
     const s = zoneSummary(ALL, 5, 25);
     expect(s).toMatchObject({ countries: 3, networks: 6, unpriced: 1, sampleGb: 5 });
     expect(s.stats!.max).toBeCloseTo(0.002584 * 1024, 6);
-    expect(s.sampleHold).toBe(Math.round(5 * 1024 * 0.002584 * 1.25 * 100) / 100);
-    // without TIM the hold falls to Movistar's price
-    expect(zoneSummary(ALL.filter((n) => n.id !== "itasi"), 5, 25).sampleHold).toBe(Math.round(5 * 1024 * 0.0009 * 1.25 * 100) / 100);
+    expect(s.sampleTypical).toBe(Math.round(5 * s.stats!.median * 1.25 * 100) / 100);
   });
 
   it("a zone needs a new name and at least one network", () => {
@@ -67,23 +65,3 @@ describe("zone builder", () => {
   });
 });
 
-describe("reserve per package (zone page)", () => {
-  it("the 3 most expensive networks, the median, a sample reserve and what a typical package costs", () => {
-    const a = reserveAdvice(ITALY, 5, 25, 3)!;
-    expect(a.top.map((n) => n.operator)).toEqual(["TIM Italy", "Vodafone Italy", "Wind Italy"]);
-    expect(a.maxPerGb).toBeCloseTo(0.002584 * 1024, 6);
-    expect(a.medianPerGb).toBeCloseTo(((0.000648 + 0.000762) / 2) * 1024, 6);
-    // 5 GB × TIM's €2.65/GB × 1.25, and 5 GB × the median €0.72/GB × 1.25
-    expect(a.sampleReserve).toBe(16.54);
-    expect(a.sampleTypical).toBe(4.51);
-  });
-
-  it("high when the most expensive price is above threshold × median; suggests a limit just above it", () => {
-    const a = reserveAdvice(ITALY, 5, 25, 3)!;
-    expect(a.high).toBe(true); // 2.65 > 3 × 0.72
-    expect(a.suggestedMaxPerGb).toBe(2.2); // 3 × 0.7219 = 2.166 → €2.20/GB: keeps Vodafone, Wind, Iliad; drops TIM
-    expect(filterBuilderNetworks(ITALY, { maxPerGb: a.suggestedMaxPerGb }).map((n) => n.operator)).toEqual(["Vodafone Italy", "Wind Italy", "Iliad Italy"]);
-    expect(reserveAdvice(ITALY.filter((n) => n.operator !== "TIM Italy"), 5, 25, 3)!.high).toBe(false);
-    expect(reserveAdvice([net("x", "X", null)], 5, 25, 3)).toBeNull();
-  });
-});

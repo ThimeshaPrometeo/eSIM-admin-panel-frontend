@@ -1,3 +1,6 @@
+"use client";
+
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { StatusInfo, StatusTone } from "@/lib/platform/status";
 
@@ -14,6 +17,7 @@ const TONE: Record<StatusTone, string> = {
  * colour, so contrast never depends on the status colour.
  */
 export function StatusChip({ status, className }: { status: StatusInfo; className?: string }) {
+  const { t } = useI18n();
   const c = TONE[status.tone];
   return (
     <span
@@ -31,7 +35,19 @@ export function StatusChip({ status, className }: { status: StatusInfo; classNam
         className="size-1.5 shrink-0 rounded-full"
         style={{ background: c, boxShadow: status.tone === "neutral" ? undefined : `0 0 8px 1px ${c}` }}
       />
-      {status.label}
+      {t(status.label)}
+    </span>
+  );
+}
+
+/** A status as text with its glowing dot, for compact lines (no chip border). */
+export function StatusText({ status, className }: { status: StatusInfo; className?: string }) {
+  const { t } = useI18n();
+  const c = TONE[status.tone];
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-fg", className)}>
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ background: c, boxShadow: status.tone === "neutral" ? undefined : `0 0 8px 1px ${c}` }} />
+      {t(status.label)}
     </span>
   );
 }

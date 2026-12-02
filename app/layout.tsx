@@ -19,7 +19,8 @@ export const viewport: Viewport = {
 
 // Dark is the primary design (spec 7.1). A saved choice is applied before the
 // first paint so there is no flash. Inline, so nothing is fetched (CSP 'self').
-const themeScript = `try{var t=localStorage.getItem("esim-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
+// The saved interface language (lib/i18n) sets the page language the same way.
+const themeScript = `try{var t=localStorage.getItem("esim-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;if(localStorage.getItem("esim-lang")==="it")document.documentElement.lang="it-IT"}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

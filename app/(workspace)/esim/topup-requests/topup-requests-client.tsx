@@ -88,7 +88,7 @@ export function TopupRequestsClient() {
   const w = approving ? walletOf(approving) : undefined;
   return (
     <FitPage>
-      <PageHeader title="Top-up requests" description="Resellers request a top-up after a bank transfer. Approving adds the money to their wallet, pays any outstanding amount first and starts packages waiting for funds." />
+      <PageHeader title="Top-up requests" description="Resellers request a top-up after a bank transfer. Approving adds the money to their credit, pays any outstanding amount first and, above the stop threshold, resumes their stopped eSIMs." />
       <Tabs value={status} onValueChange={(v) => setStatus(v as typeof status)}>
         <TabsList>
           <TabsTrigger value="pending">Pending</TabsTrigger>
@@ -107,11 +107,11 @@ export function TopupRequestsClient() {
             <span className="flex flex-col gap-1">
               <span>Only approve once the transfer {approving?.paymentReference ? `(${approving.paymentReference}) ` : ""}is in the bank account.</span>
               {toNumber(w.outstanding) > 0 ? <span>{formatMoney(w.outstanding)} outstanding is paid first.</span> : null}
-              {w.waitingPlans ? <span>{w.waitingPlans} package{w.waitingPlans > 1 ? "s" : ""} waiting for {formatMoney(w.waitingAmount)} are funded oldest first, as far as the money goes.</span> : null}
+              {w.creditStatus === "stopped" ? <span>Their eSIMs are stopped: no credit. If the credit ends above the stop threshold they resume at once, and paused renewals proceed.</span> : null}
               <span>A receipt is issued.</span>
             </span>
           ) : (
-            "The money is added to the wallet and a receipt is issued."
+            "The money is added to the reseller's credit and a receipt is issued."
           )
         }
         confirmLabel="Approve top-up"
@@ -119,7 +119,7 @@ export function TopupRequestsClient() {
           await run(() => walletsApi.approveTopupRequest(approving!.id), {
             success: "Top-up approved",
             description: (t) =>
-              [t.receiptNumber ? `Receipt ${t.receiptNumber}.` : "", t.effect && toNumber(t.effect.outstandingPaid) > 0 ? `${formatMoney(t.effect.outstandingPaid)} paid the outstanding amount.` : "", t.effect?.plansFunded ? `${t.effect.plansFunded} waiting plan${t.effect.plansFunded > 1 ? "s" : ""} funded.` : ""]
+              [t.receiptNumber ? `Receipt ${t.receiptNumber}.` : "", t.effect && toNumber(t.effect.outstandingPaid) > 0 ? `${formatMoney(t.effect.outstandingPaid)} paid the outstanding amount.` : "", t.effect?.resumed ? "Their eSIMs resumed." : ""]
                 .filter(Boolean)
                 .join(" "),
           });

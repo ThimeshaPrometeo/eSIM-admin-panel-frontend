@@ -20,6 +20,30 @@ For every question still open: **build on the stated assumption** (product, 2026
 | Q-API-CASE | The backend returns camelCase on `/api/v1`; `lib/api` maps types and shapes, not casing (CONVENTIONS §3) |
 | Missing endpoints | Timeline, eSIM CSV export, email QR, PDF watermark and its settings are faked in demo mode; suggested endpoints in [backend-backlog.md](backend-backlog.md) |
 
+### Decided (2026-12-02, billing: prepaid credit, no reserves)
+
+From the business analyst. **Replaces holds (reserves), the funding queue, "Awaiting funds", "Blocked: no
+funds" and "Blocked: hold used up"** everywhere (spec 2.1). Earlier answers that mention holds are superseded
+where they say so below.
+
+| # | Answer |
+|---|---|
+| Q-CREDIT | **No reserves.** Each reseller's wallet is **prepaid credit**: whatever they pay becomes credit and all their eSIMs use data from it. Usage charges (estimated, then final overnight) are **taken from the credit** as they are reported; the credit never goes below €0. The wallet shows **Credit (€)** with "about N days left at current usage" (the average daily usage charge of the last 7 days). Top-ups (request + admin approval, or an admin's manual credit) add credit. Selling reserves nothing; the order records the package's **expected cost** (data at the typical price) |
+| Q-CREDIT-STOP | **Stop at the threshold.** When credit ≤ the **stop threshold** (setting, default €0) **all** of that wallet's eSIMs stop: running packages show **"Stopped: no credit"**, recurring renewals **pause**, new sales and new packages are refused (`409 NO_CREDIT`, with "Request top-up"). Usage reported **after the stop** (reporting delay), or the part of a charge the credit couldn't cover, becomes an **outstanding amount**, taken first from the next top-up. When a top-up brings the credit above the threshold with nothing outstanding, **everything resumes automatically**. Each stop and resume is in the eSIM activity, the reseller's history and the audit log. Backend: [backend-backlog.md](backend-backlog.md) BB-57 to BB-60 |
+| Q-CREDIT-DIRECT | **Direct sales:** the house wallet follows the same rule: when it runs out, direct-sale eSIMs stop and direct sales are blocked until an admin adds credit; the same alerts go to admins |
+| Q-CREDIT-ALERTS | **Credit alerts:** status OK / Low / Critical / Stopped. **Low at 25%** and **Critical at 10% of the last top-up** (settings), Stopped at the stop threshold. Each level alerts the reseller (in the app and by email) and the admins once; recovering resolves them. Reseller dashboard: a banner when Low, Critical or Stopped. Admin "Needs attention": "Resellers with low credit", "Resellers stopped: no credit". Reseller management gets a **Credit alerts** tab (credit, last top-up, days left, status, filters, approve their pending top-up) |
+| Q-CREDIT-PRICING | **Provisional pricing** (unchanged from 2026-12-01, now the only estimate): estimated charges use the eSIM's last known network price, else the zone's **median** price per GB, **never** the most expensive network. Per-MB pricing, markup, discounts, statements and profit are unchanged. Backend: BB-61 |
+| Q-CREDIT-SUPERSEDES | Superseded by the above: the hold parts of Q-EFFECTIVE, Q-RECURRING-RULES and Q-ZONES-BUILD; Q-RENEWAL-FUNDING (a renewal is charged from the credit and pauses while stopped); Q-CANCELWAIT's "Cancel plan" (nothing waits for funds any more; "Cancel request" on top-ups stays); the holds in Q-DIRECT, Q-TRANSFER-PENDING, Q-BULK-WALLET and Q-SELL-STAFF; "Awaiting funds" in Q-TOP-STATUS (now "Stopped: no credit"); `low_wallet`, `house_wallet_low` and `plan_waiting_funds` in Q-ALERTTYPES (now `credit_low`, `credit_critical`, `credit_stopped`); the unfunded-plan cancel days and low wallet threshold in Q-SETTINGS (now the stop threshold and the Low / Critical percentages) |
+
+### Open since 2026-12-02 (prepaid credit), building on the assumption
+
+| # | Question | Assumption |
+|---|---|---|
+| Q-CREDIT-LASTTOPUP | "Last top-up" for Low / Critical: does an admin's manual credit count, and what if the last top-up was tiny (a €10 credit makes €3 look healthy)? | Any credit counts (top-up, deposit, admin credit). The thresholds follow the most recent one, even when small |
+| Q-CREDIT-PARTIAL | A top-up that pays the outstanding amount but leaves the credit at or below the threshold | The wallet stays stopped until a later top-up lifts it above the threshold |
+| Q-CREDIT-DAYS | "About N days left": which days count, and with no recent usage? | Credit above the stop threshold ÷ the average daily usage charge (taken or outstanding) of the last 7 full days; "No usage in the last 7 days" when there was none |
+| Q-CREDIT-EXPECTED | Is the expected cost on the order and the sell flow only informational? | Yes. Nothing is reserved or charged at sale time; it helps the seller judge the credit needed |
+
 ### Decided (2026-11-26, package templates)
 
 | # | Answer |
@@ -29,7 +53,7 @@ For every question still open: **build on the stated assumption** (product, 2026
 | Q-SPONSORS | Several eSIM sponsors (SP05, SP06): each template, eSIM and network price belongs to one; price list and Coverage get a sponsor filter (default all); stock counts are per sponsor. Until SP06's real price list arrives, the demo derives SP06 prices from SP05's (each network × a fixed 0.88–1.12) and marks them as demo |
 | Q-TEMPLATES-DEMO | Demo templates mirror the account's real ones: Italy, Italy 5 months, Italy 50GB, Italy 2 months (zone Italy, SP05); Orange 50GB, Orange Spiccia, Orange 50GB 6 Months (zone Orange, SP06); ENIGMA_PLAN, 6 months Cesare, Schede Spicce 6 mesi (ENIGMA_LZ, SP05). Valid 31 days, renewing monthly (as many packages as the name says; Italy: 7; the rest until stopped), except Italy 2 months (65 days, no renewal); throttling off; hotspot allowed. Italy is supplier ID 1262510, 30 GB, priority 1, destination list Italy. For the demo, Italy 50GB is a **Draft** and Orange 50GB is **Retired**. No invented templates |
 | Q-TEMPLATE-LIFECYCLE | Our lifecycle of a template (not the supplier's): **Draft** (being prepared, not sellable), **Available** (resellers allowed to sell it can assign it), **Retired** (no new sales, hidden from resellers; packages already assigned keep working and keep renewing). Draft → Available; Available ↔ Retired; back to Draft only while no package was ever assigned; a Draft is never Retired. Changed from the header's Status control with a confirmation explaining the effect. **No delete anywhere**: deleting exists only in the supplier portal (BB-43). Changes are made in place on the detail page's cards, each showing its impact before saving; no action menus. Backend: BB-44 |
-| Q-ZONES-BUILD | Location zones (admin/staff): a zone is never edited, renamed or deleted here. To change one, admins **build a new zone** ("Build a zone", or "Build a new version" pre-filled with a zone's networks), then **move templates** to it, seeing each template's price-range and hold change first. The old zone shows **Unused** once no template is on it (unused zones can be hidden). Whether the supplier lets our token create zones is BB-40; whether a zone switch reaches packages already sold is BB-41 (demo: new packages only) |
+| Q-ZONES-BUILD | Location zones (admin/staff): a zone is never edited, renamed or deleted here. To change one, admins **build a new zone** ("Build a zone", or "Build a new version" pre-filled with a zone's networks), then **move templates** to it, seeing each template's price-range change first (hold change: superseded 2026-12-02, Q-CREDIT). The old zone shows **Unused** once no template is on it (unused zones can be hidden). Whether the supplier lets our token create zones is BB-40; whether a zone switch reaches packages already sold is BB-41 (demo: new packages only) |
 
 ### Decided (2026-11-26, coverage model)
 
@@ -52,7 +76,7 @@ For every question still open: **build on the stated assumption** (product, 2026
 
 | # | Decision | Where |
 |---|---|---|
-| Q-EFFECTIVE | Markup and discount changes take effect **from the moment they're saved**: all usage priced after the save uses the new values, including plans already running; usage before it keeps the earlier values. Existing holds are not resized (the hold-exhaustion rule covers any shortfall). Markup history shows "effective from <date time>". | Spec 8.32; CONVENTIONS §6; `lib/demo/rating.ts` splits a day at the moment of a change |
+| Q-EFFECTIVE | Markup and discount changes take effect **from the moment they're saved**: all usage priced after the save uses the new values, including plans already running; usage before it keeps the earlier values. (Superseded 2026-12-02: there are no holds; usage is taken from the credit, Q-CREDIT.) Markup history shows "effective from <date time>". | Spec 8.32; CONVENTIONS §6; `lib/demo/rating.ts` splits a day at the moment of a change |
 | Q-RESELLERALERTS | Resellers and assistants get an **Alerts** tab: read only, alerts on their own eSIMs only, no rule editing. | Spec 5.4, 8.9 |
 | Q-WEBHOOKS | Webhook URLs follow the backend's design: `/webhooks/yesim/<tenant>/<secret>/usage` and `/webhooks/yesim/<tenant>/<secret>/esim-status`; the secret is masked (demo mode shows the masked form only, no copy). | Spec 8.27; BB-25 |
 | Q-STAFFINVITE | **No admin-chosen passwords.** Creating any user (staff, a reseller's first user, an assistant) sends an invitation link, valid 72 hours, to set a password and then set up 2FA (not skippable on that path). Invited accounts can't sign in; the invitation can be sent again (the old link stops working). Demo mode shows "Invitation sent" and an "Open invitation" button. | Spec 8.15, 8.17, 8.24, 8.31; route `/invite`; BB-26 |
@@ -120,6 +144,25 @@ do some actions. **Answered: follow the backend** (hide the action for roles it 
 | Q-2FASKIP | The 2FA prompt's "Remind me next time" | Lasts for the browser session; not offered after accepting an invitation; removed at go-live when 2FA becomes required (Q-ROUTE2FA) |
 | Q-PRICEFOR | Price list "Price for" a reseller: which discount, and what do the summary averages average? | The reseller-wide discount (as the simulator); a plan-specific discount can lower a reseller's price on that plan and is said so under the table. Averages are plain means over the priced networks with a country (not weighted by usage) |
 | Q-PRICEIMPORT | Supplier price list by CSV (BB-31): from when do imported prices apply, and who may import? | From the day of the import (like a sync); earlier days keep their prices. Admin only, the same rule as "Sync now". Which of the two shows is a setting (Settings → Pricing → Price list updates) |
+
+## 4a. eSIM management (2026-11-30)
+
+| # | Question | Assumption |
+|---|---|---|
+| Q-TRANSFER-PENDING | Can an eSIM be transferred while a package hasn't started yet ("Pending first use")? The request lists active, awaiting funds, blocked and renewing | **No**: its hold sits in the current owner's wallet, so it blocks the transfer like the others (the dialog says why). Easy to relax if the hold should move |
+| Q-BULK-WALLET | Bulk "Assign package" by an admin on reseller eSIMs: whose wallet pays? | The same as the single Assign package today: the caller's wallet (house wallet for admin/staff). The preview names the reserve and how many will wait for funds |
+| Q-DEVICE-ROLES | Who may reveal the full EID and IMEI? | Anyone who can see the eSIM (like PIN/PUK); every reveal is audit-logged |
+| Q-SELL-STAFF | Sell step: what may staff see, given "nobody below admin sees supplier cost"? | Prices at the direct-sale customer price (retail markup). The reserve is still the house wallet's real reserve, which is data × the zone's dearest supplier price; a staff member could work out that one number from it |
+
+## 4b. Dashboard Top eSIMs and estimates (2026-12-01)
+
+| # | Question | Assumption |
+|---|---|---|
+| Q-LAST-NETWORK | "Last known network" for the provisional price: from where, and what if it isn't in the template's zone? | The eSIM's most recent network (the supplier's location update; the same network "Last seen" shows). When it isn't in the template's zone or has no price that day, the zone's median price is used. Backend: BB-56 |
+| Q-UNUSUAL-SCOPE | Which eSIMs make up "the median for eSIMs on the same template"? | Every eSIM that used the template in the same period, scope and filters as the card (a reseller's own eSIMs for resellers). At least 3 of them, else no badge. Only data on that template counts; an eSIM on several templates keeps its most unusual one |
+| Q-TOP-TEMPLATE | An eSIM used several templates in the period: which does the row show? | The one that carried most of its data in the period |
+| Q-TOP-STATUS | The status dot when an eSIM has packages in several states | Suspended eSIM first; else Active if any package can carry data (active or pending first use); else Blocked, then Awaiting funds; grey "No package running" otherwise (e.g. an eSIM whose package expired this week) |
+| Q-TOP-COST | Staff without `profit_reports`: what does the Cost switch show? | Nothing: the switch is hidden and the list ranks by data, like the other money figures on their dashboard |
 
 ## 5. Repository
 

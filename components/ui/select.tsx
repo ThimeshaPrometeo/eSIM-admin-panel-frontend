@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { Check, ChevronDown } from "lucide-react";
@@ -11,10 +12,12 @@ const Select = SelectPrimitive.Root;
 const SelectValue = SelectPrimitive.Value;
 const SelectGroup = SelectPrimitive.Group;
 
-function SelectTrigger({ className, children, ...props }: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+function SelectTrigger({ className, children, "aria-label": ariaLabel, ...props }: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+  const { t } = useI18n();
   return (
     <SelectPrimitive.Trigger
       className={cn(fieldClass, "flex h-10 items-center justify-between gap-2 text-left data-[placeholder]:text-fg-3 [&_svg]:size-4 [&_svg]:text-fg-3", className)}
+      aria-label={ariaLabel ? t(ariaLabel) : undefined}
       {...props}
     >
       <span className="truncate">{children}</span>
@@ -44,6 +47,7 @@ function SelectContent({ className, children, position = "popper", ...props }: R
 }
 
 function SelectItem({ className, children, ...props }: React.ComponentProps<typeof SelectPrimitive.Item>) {
+  const { tn } = useI18n();
   return (
     <SelectPrimitive.Item
       className={cn(
@@ -52,7 +56,7 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemText>{tn(children)}</SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator className="absolute right-2.5 text-primary">
         <Check className="size-4" strokeWidth={1.5} />
       </SelectPrimitive.ItemIndicator>

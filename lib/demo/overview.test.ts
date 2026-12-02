@@ -95,8 +95,8 @@ describe("dashboard overview (admin)", () => {
     const item = (k: string) => o.attention.find((a) => a.key === k);
     expect(item("topups")).toMatchObject({ count: db().topups.filter((t) => t.status === "pending").length, href: "/esim/topup-requests" });
     expect(item("orders_checking")?.href).toBe("/esim/orders?status=needs_check");
-    expect(item("plans_waiting")!.count).toBeGreaterThanOrEqual(3);
-    expect(item("plans_waiting")!.href).toBe("/esim/esims?planState=needs_funds");
+    expect(item("credit_stopped")).toMatchObject({ count: 1, href: "/esim/resellers?tab=credit&status=stopped" });
+    expect(item("credit_low")).toMatchObject({ count: 2, href: "/esim/resellers?tab=credit" });
     expect(item("late_reports")?.href).toBe("/esim/alerts?type=usage_rating_late");
     expect(o.attention.every((a) => a.count > 0)).toBe(true);
   });
@@ -109,6 +109,109 @@ describe("dashboard overview (admin)", () => {
     expect(o.kpis.supplier.balance).toBe(0);
     expect(o.resellers).toEqual([]);
     expect(o.kpis.bytes.value).toBeGreaterThan(0);
+  });
+});
+
+describe("top eSIMs", () => {
+  /** Data and money per eSIM in the period, from the booked lines (the same source as every figure). */
+  const perEsim = (q: OverviewQuery, resellerId?: string | null) => {
+    const m = new Map<string, { bytes: number; cost: number; charged: number }>();
+    forEachBookedLine(db(), (l) => {
+      const x = m.get(l.esimId) ?? { bytes: 0, cost: 0, charged: 0 };
+      x.bytes += l.mb * 1048576;
+      x.cost += l.cost;
+      x.charged += l.charged;
+      m.set(l.esimId, x);
+    }, { from: q.from, to: q.to, resellerId: resellerId ?? undefined, iso2: q.iso2 ?? undefined });
+    return m;
+  };
+
+  it("ranks the period's top 10 by data and by Yesim cost, with the right figures", async () => {
+    const q = days(30);
+    const o = await tenant(q);
+    const truth = perEsim(q);
+    const byData = [...truth.entries()].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 10).map(([id]) => id);
+    const byCost = [...truth.entries()].sort((a, b) => b[1].cost - a[1].cost).slice(0, 10).map(([id]) => id);
+    expect(o.topEsims.byData.map((r) => r.esimId)).toEqual(byData);
+    expect(o.topEsims.byMoney.map((r) => r.esimId)).toEqual(byCost);
+    for (const r of o.topEsims.byData) {
+      expect(r.bytes).toBeCloseTo(truth.get(r.esimId)!.bytes, 0);
+      expect(r.cost).toBeCloseTo(truth.get(r.esimId)!.cost, 2);
+      expect(r.profit).toBeCloseTo(r.revenue! - r.cost, 2);
+      expect(r.resellerName).toBeTruthy();
+      expect(r.templateName).toBeTruthy();
+    }
+  });
+
+  it("names: customer or label with the last 4 ICCID digits, else eSIM ••• last 4", async () => {
+    const o = await tenant(days(30));
+    const s = db();
+    for (const r of [...o.topEsims.byData, ...o.topEsims.byMoney]) {
+      const e = s.esims.find((x) => x.id === r.esimId)!;
+      if (r.name.startsWith("eSIM ")) {
+        expect(r.name).toBe(`eSIM ••• ${e.iccid.slice(-4)}`);
+        expect(r.iccidLast4).toBeNull();
+      } else expect(r.iccidLast4).toBe(e.iccid.slice(-4));
+    }
+  });
+
+  it("follows the dashboard filters: a country narrows it to that country's usage", async () => {
+    const q = days(30, { iso2: "AE" });
+    const o = await tenant(q);
+    const truth = perEsim(q);
+    expect(o.topEsims.byData.length).toBeGreaterThan(0);
+    for (const r of o.topEsims.byData) expect(r.bytes).toBeCloseTo(truth.get(r.esimId)!.bytes, 0);
+  });
+
+  it("marks the hotspot eSIM Unusual (over 3× its template's median), and the Settings multiple moves the line", async () => {
+    const o = await tenant(days(30));
+    expect(o.topEsims.unusualMultiple).toBe(3);
+    const hot = o.topEsims.byData.find((r) => r.unusual);
+    expect(hot).toBeTruthy();
+    expect(hot!.templateName).toBe("Orange 50GB 6 Months");
+    expect(hot!.name).toMatch(/· Hotspot$|^Hotspot$/);
+    expect(hot!.unusual!.times).toBeGreaterThan(3);
+    expect(hot!.bytes).toBeGreaterThan(3 * hot!.unusual!.medianBytes);
+    db().settings.unusualUsageMultiple = 5;
+    const o5 = await tenant(days(30));
+    expect(o5.topEsims.byData.find((r) => r.esimId === hot!.esimId)!.unusual).toBeNull();
+  });
+
+  it("status dots match the eSIM and its packages", async () => {
+    const o = await tenant(days(30));
+    const states = new Set(o.topEsims.byMoney.map((r) => r.status));
+    expect(states.has("active")).toBe(true);
+    // Atlas Mobile's eSIM (credit ran out) is among the dearest eSIMs
+    expect(states.has("stopped")).toBe(true);
+  });
+
+  it("staff without profit reports get no money ranking", async () => {
+    as("u-support");
+    const o = await tenant(days(30));
+    expect(o.money).toBe(false);
+    expect(o.topEsims.byData.length).toBe(10);
+    expect(o.topEsims.byMoney).toEqual([]);
+    for (const r of o.topEsims.byData) {
+      expect(r.cost).toBe(0);
+      expect(r.revenue).toBeNull();
+    }
+  });
+
+  it("a reseller sees only their own eSIMs, ranked by their spend; no reseller names, Yesim cost or profit", async () => {
+    as("u-r1");
+    const q = days(30);
+    const o = (await demoOverview.getOverview(q)) as ResellerOverview;
+    const truth = perEsim(q, "r1");
+    const own = new Set(db().esims.filter((e) => e.resellerId === "r1").map((e) => e.id));
+    for (const r of [...o.topEsims.byData, ...o.topEsims.byMoney]) {
+      expect(own.has(r.esimId)).toBe(true);
+      expect(r).not.toHaveProperty("resellerName");
+      expect(r).not.toHaveProperty("cost");
+      expect(r).not.toHaveProperty("profit");
+    }
+    const bySpend = [...truth.entries()].sort((a, b) => b[1].charged - a[1].charged).slice(0, 10).map(([id]) => id);
+    expect(o.topEsims.byMoney.map((r) => r.esimId)).toEqual(bySpend);
+    for (const r of o.topEsims.byMoney) expect(r.spend).toBeCloseTo(truth.get(r.esimId)!.charged, 2);
   });
 });
 
@@ -154,17 +257,19 @@ describe("dashboard overview (reseller)", () => {
     as("u-sahan");
     const o = (await demoOverview.getOverview(days(7))) as ResellerOverview;
     expect(o.scope).toBe("reseller");
-    expect(o.kpis.wallet.available).toBeGreaterThanOrEqual(0);
+    expect(o.kpis.wallet.credit).toBeGreaterThanOrEqual(0);
   });
 
-  it("a waiting or blocked plan, a low balance and pending top-ups show up", async () => {
+  it("critical credit, a stop with outstanding usage and pending top-ups show up", async () => {
     as("u-r1");
     const o = (await demoOverview.getOverview(days(30))) as ResellerOverview;
-    expect(o.attention.find((a) => a.key === "plans_waiting")!.count).toBeGreaterThanOrEqual(2);
-    expect(o.attention.some((a) => a.key === "low_balance")).toBe(true);
-    as("u-r4");
-    const r4 = (await demoOverview.getOverview(days(30))) as ResellerOverview;
-    expect(r4.attention.find((a) => a.key === "topups")?.count).toBe(1);
+    expect(o.kpis.wallet.creditStatus).toBe("critical");
+    expect(o.attention.find((a) => a.key === "credit_low")?.label).toBe("Credit is critical");
+    as("u-r5");
+    const r5 = (await demoOverview.getOverview(days(30))) as ResellerOverview;
+    expect(r5.attention.find((a) => a.key === "credit_stopped")?.count).toBe(1);
+    expect(r5.attention.find((a) => a.key === "outstanding")?.count).toBe(1);
+    expect(r5.attention.find((a) => a.key === "topups")?.count).toBe(1);
   });
 });
 
@@ -176,7 +281,7 @@ describe("demo data shape (docs/demo-data.md)", () => {
   };
 
   it("about 950–1,150 GB and €1,000–1,400 Yesim cost a week on final days; 57 free eSIMs; a Yesim balance near €5,000", async () => {
-    // final lines only (late-report days are still estimated, at the zone's highest price)
+    // final lines only (late-report days are still estimated, at a provisional price)
     const { forEachBookedLine } = await import("./booked");
     const w = finalWeeks();
     let mb = 0;
@@ -216,9 +321,10 @@ describe("demo data shape (docs/demo-data.md)", () => {
     expect(share).toBeLessThan(0.72);
   });
 
-  it("by revenue the top 5 are Italy, UAE, Morocco, Spain and Thailand (expensive networks rank Morocco and the UAE higher)", async () => {
+  it("by revenue Italy, Morocco, the UAE and Spain lead, then Panama (the r5 overrun on its dearest network) and Thailand", async () => {
     const o = await tenant(finalWeeks());
-    expect(new Set(o.countries.slice(0, 5).map((c) => c.iso2))).toEqual(new Set(["IT", "AE", "MA", "ES", "TH"]));
+    expect(new Set(o.countries.slice(0, 4).map((c) => c.iso2))).toEqual(new Set(["IT", "AE", "MA", "ES"]));
+    expect(new Set(o.countries.slice(4, 6).map((c) => c.iso2))).toEqual(new Set(["PA", "TH"]));
   });
 
   it("several networks per country, and some trips cross 2–3 countries", async () => {
@@ -235,26 +341,65 @@ describe("demo data shape (docs/demo-data.md)", () => {
     }
   });
 
-  it("estimated days are priced at the zone's highest network price; final days at the network's own", async () => {
-    const { forEachPackageDay, zoneMaxCost, costAt } = await import("./rating");
-    const { zoneSponsor } = await import("./catalogue");
+  it("estimated days cost about what final days cost per GB (no worst-case spikes)", async () => {
+    const { forEachPackageDay } = await import("./rating");
     const s = db();
-    let checkedEstimated = 0;
+    const per = new Map<string, { cost: number; mb: number; est: boolean }>();
+    forEachPackageDay(s, (_p, d, lines) => lines.forEach((l) => {
+      const x = per.get(d) ?? { cost: 0, mb: 0, est: false };
+      x.cost += l.cost;
+      x.mb += l.mb;
+      x.est ||= l.estimated;
+      per.set(d, x);
+    }), { from: addDays(s.seededOn, -9) });
+    const days = [...per.values()];
+    const finals = days.filter((d) => !d.est);
+    const finalPerGb = finals.reduce((a, d) => a + d.cost, 0) / finals.reduce((a, d) => a + d.mb, 0);
+    const estimated = days.filter((d) => d.est);
+    expect(estimated.length).toBeGreaterThanOrEqual(2);
+    for (const d of estimated) {
+      const ratio = d.cost / d.mb / finalPerGb;
+      expect(ratio).toBeGreaterThan(0.75);
+      expect(ratio).toBeLessThan(1.25);
+    }
+  });
+
+  it("estimated days are priced at the eSIM's last known network, else the zone median; never the zone's most expensive; final days at the network's own", async () => {
+    const { forEachPackageDay, zoneMedianCost, lastKnownNetwork, costAt } = await import("./rating");
+    const { zoneSponsor, zoneNetworks } = await import("./catalogue");
+    const s = db();
+    let lastNetwork = 0;
+    let median = 0;
     let checkedFinal = 0;
+    let belowMax = 0;
     forEachPackageDay(s, (p, date, lines) => {
       const zone = s.plans.find((x) => x.id === p.planId)!.zoneId;
+      const sponsor = zoneSponsor(zone);
+      const max = Math.max(...zoneNetworks(zone).map((n) => costAt(s, n.id, date, sponsor) ?? 0));
       for (const l of lines) {
         if (l.estimated) {
-          expect(l.costPerMb).toBe(zoneMaxCost(s, zone, date));
-          checkedEstimated++;
+          const last = lastKnownNetwork(s, p.esimId)!;
+          if (l.provisional?.basis === "last_network") {
+            expect(l.provisional.networkId).toBe(last.networkId);
+            expect(l.costPerMb).toBe(costAt(s, last.networkId, date, sponsor));
+            lastNetwork++;
+          } else {
+            expect(l.provisional?.basis).toBe("zone_median");
+            expect(l.costPerMb).toBe(zoneMedianCost(s, zone, date));
+            median++;
+          }
+          if (l.costPerMb < max) belowMax++;
         } else if (checkedFinal < 200) {
-          expect(l.costPerMb).toBe(costAt(s, l.networkId, date, zoneSponsor(zone)));
+          expect(l.provisional).toBeNull();
+          expect(l.costPerMb).toBe(costAt(s, l.networkId, date, sponsor));
           checkedFinal++;
         }
       }
     }, { from: addDays(s.seededOn, -3) });
-    expect(checkedEstimated).toBeGreaterThan(0);
+    expect(lastNetwork).toBeGreaterThan(0);
     expect(checkedFinal).toBeGreaterThan(0);
+    // most estimated lines are below the zone's dearest network (the old worst case)
+    expect(belowMax).toBeGreaterThan((lastNetwork + median) / 2);
   });
 });
 

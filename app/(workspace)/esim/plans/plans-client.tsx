@@ -19,16 +19,14 @@ import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { catalogueApi } from "@/lib/api/catalogue";
 import { countryFlag } from "@/lib/platform/coverage";
-import { formatRelative } from "@/lib/platform/dates";
 import { formatMoney, formatPerGb } from "@/lib/platform/money";
 import type { StatusInfo } from "@/lib/platform/status";
 import { SPONSORS, type SponsorId } from "@/lib/platform/sponsors";
 import { formatSpeed, recurringShort, TEMPLATE_STATUS_LABEL, type TemplateStatus } from "@/lib/platform/template-form";
 import type { Plan } from "@/lib/platform/types";
 import { formatPlanData } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-
-const regionNames = typeof Intl !== "undefined" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
 
 /** Our lifecycle as a chip: Draft (not sellable), Available, Retired (no new sales). */
 export const TEMPLATE_STATUS_CHIP: Record<TemplateStatus, StatusInfo> = {
@@ -52,6 +50,7 @@ const OPTIONAL: { id: OptionalColumn; label: string }[] = [
  * MCC-MNC) and says which. Admin creates templates; staff read only.
  */
 export function PlansClient() {
+  const { t, relative } = useI18n();
   const { me, rules } = usePermission();
   const canEdit = rules.canEditPlans(me);
   const isAdmin = me?.role === "admin";
@@ -87,11 +86,11 @@ export function PlansClient() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-small text-fg-3" data-testid="ocs-sync-time">
-              {sync.data ? `Synced from OCS ${formatRelative(sync.data.syncedAt)}` : " "}
-              {sync.data?.pending.length ? ` · ${sync.data.pending.length} waiting to sync` : ""}
+              {sync.data ? t("Synced from OCS {when}", { when: relative(sync.data.syncedAt, new Date()) }) : " "}
+              {sync.data?.pending.length ? ` · ${t("{n} waiting to sync", { n: sync.data.pending.length })}` : ""}
             </span>
             {canEdit ? (
-              <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncTemplates(), { success: (r) => (r.created || r.updated ? `Synced: ${r.created} new, ${r.updated} changed` : "Synced from OCS: no changes") })}>
+              <Button variant="secondary" disabled={pending} onClick={() => run(() => catalogueApi.syncTemplates(), { success: (r) => (r.created || r.updated ? t("Synced: {created} new, {updated} changed", { created: r.created, updated: r.updated }) : t("Synced from OCS: no changes")) })}>
                 <RefreshCw strokeWidth={1.75} className={cn(pending && "animate-spin")} />
                 Sync from OCS
               </Button>
@@ -110,7 +109,7 @@ export function PlansClient() {
           <SearchInput value={q} onChange={setQ} placeholder="Name, country, operator, TADIG or MCC-MNC" className="sm:w-80" />
           <FilterSelect label="Status" value={status} onChange={setStatus} all="Any status" options={(["draft", "available", "retired"] as const).map((s) => ({ value: s, label: TEMPLATE_STATUS_LABEL[s] }))} className="sm:w-36" />
           <FilterSelect label="eSIM sponsor" value={sponsor} onChange={setSponsor} all="All sponsors" options={SPONSORS.map((s) => ({ value: s.id, label: s.id }))} className="sm:w-36" />
-          <FilterSelect label="Location zone" value={zoneId} onChange={setZoneId} all="All zones" options={(zones.data ?? []).map((z) => ({ value: z.id, label: z.demoZone ? `${z.name} (demo)` : z.name }))} className="sm:w-44" />
+          <FilterSelect label="Location zone" value={zoneId} onChange={setZoneId} all="All zones" options={(zones.data ?? []).map((z) => ({ value: z.id, label: z.demoZone ? t("{name} (demo)", { name: z.name }) : z.name }))} className="sm:w-44" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="secondary" size="sm" aria-label="Columns">
@@ -133,14 +132,14 @@ export function PlansClient() {
                   <span className={cn("grid size-4 place-items-center rounded-[4px] border", extra.has(c.id) ? "border-primary bg-primary-solid" : "border-border-strong")}>
                     {extra.has(c.id) ? <span className="size-1.5 rounded-[1px] bg-on-solid" /> : null}
                   </span>
-                  {c.label}
+                  {t(c.label)}
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <p className="px-3 py-1.5 text-small text-fg-3">The full lists are always on the template&apos;s Coverage tab and the zone page.</p>
+              <p className="px-3 py-1.5 text-small text-fg-3">{t("The full lists are always on the template's Coverage tab and the zone page.")}</p>
             </DropdownMenuContent>
           </DropdownMenu>
-          <span className="ml-auto text-small text-fg-3">{data ? `${data.length} template${data.length === 1 ? "" : "s"} in ${groups.length} zone${groups.length === 1 ? "" : "s"}` : ""}</span>
+          <span className="ml-auto text-small text-fg-3">{data ? t("{templates} in {zones}", { templates: t(data.length === 1 ? "{n} template" : "{n} templates", { n: data.length }), zones: t(groups.length === 1 ? "{n} zone" : "{n} zones", { n: groups.length }) }) : ""}</span>
         </div>
         <div className={cn("overflow-auto", fit && "min-h-0 flex-1")} data-testid="templates-scroller">
           {error ? (
@@ -154,35 +153,35 @@ export function PlansClient() {
           ) : !groups.length ? (
             <EmptyState illustration="sim" title="No templates match" description="Try another search, status, sponsor or zone." action={canEdit ? <Button onClick={() => setWizard(true)}>Create template</Button> : undefined} />
           ) : (
-            <table className="w-full min-w-[1000px] text-body" aria-label="Package templates">
+            <table className="w-full min-w-[1000px] text-body" aria-label={t("Package templates")}>
               <thead className="sticky top-0 z-10 bg-[var(--surface-1)] text-left text-small text-fg-3 backdrop-blur">
                 <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:align-bottom [&>th]:font-medium">
-                  <th>Template name</th>
-                  <th>eSIM sponsor</th>
-                  <th>Location zone</th>
-                  <th className="text-right">Countries</th>
-                  {extra.has("operators") ? <th className="text-right">Operators</th> : null}
-                  {extra.has("tadigs") ? <th className="text-right">TADIGs</th> : null}
-                  {extra.has("mccMncs") ? <th className="text-right">MCC-MNC</th> : null}
-                  <th className="text-right">Data</th>
-                  <th className="text-right">Valid (days)</th>
-                  <th>Recurring</th>
-                  <th>Throttling</th>
+                  <th>{t("Template name")}</th>
+                  <th>{t("eSIM sponsor")}</th>
+                  <th>{t("Location zone")}</th>
+                  <th className="text-right">{t("Countries")}</th>
+                  {extra.has("operators") ? <th className="text-right">{t("Operators")}</th> : null}
+                  {extra.has("tadigs") ? <th className="text-right">{t("TADIGs")}</th> : null}
+                  {extra.has("mccMncs") ? <th className="text-right">{t("MCC-MNC")}</th> : null}
+                  <th className="text-right">{t("Data")}</th>
+                  <th className="text-right">{t("Valid (days)")}</th>
+                  <th>{t("Recurring")}</th>
+                  <th>{t("Throttling")}</th>
                   {isAdmin ? (
                     <th className="text-right">
                       <span className="inline-flex items-center gap-1">
-                        Supplier cost per GB
-                        <Tooltip content="What the supplier charges us for 1 GB in this zone, before our markup. Each network has its own price, so it's a range: the cheapest network to the most expensive. Below it, the typical (median) network. The hold is sized for the most expensive network.">
-                          <button type="button" aria-label="About the supplier cost per GB" className="text-fg-3 hover:text-fg">
+                        {t("Supplier cost per GB")}
+                        <Tooltip content="What the supplier charges us for 1 GB in this zone, before our markup. Each network has its own price, so it's a range: the cheapest network to the most expensive. Below it, the typical (median) network. Usage is charged per MB at the network used, from the buyer's credit.">
+                          <button type="button" aria-label={t("About the supplier cost per GB")} className="text-fg-3 hover:text-fg">
                             <Info className="size-3.5" strokeWidth={1.75} />
                           </button>
                         </Tooltip>
                       </span>
                     </th>
                   ) : null}
-                  <th className="text-right">Hold</th>
-                  <th>Status</th>
-                  <th className="w-20 text-right">Active packages</th>
+                  <th className="text-right">{t("Typical package")}</th>
+                  <th>{t("Status")}</th>
+                  <th className="w-20 text-right">{t("Active packages")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -193,7 +192,7 @@ export function PlansClient() {
                       <tr className="border-y border-border bg-surface-2/50" data-zone-group={zone.zoneName}>
                         <td colSpan={cols} className="px-2.5 py-2">
                           <span className="flex flex-wrap items-center gap-2">
-                            <button type="button" onClick={() => toggle(zone.zoneId)} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${zone.zoneName}`} className="rounded-control p-0.5 focus-visible:outline-2 focus-visible:outline-primary">
+                            <button type="button" onClick={() => toggle(zone.zoneId)} aria-expanded={open} aria-label={t(open ? "Collapse {name}" : "Expand {name}", { name: zone.zoneName })} className="rounded-control p-0.5 focus-visible:outline-2 focus-visible:outline-primary">
                               <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} strokeWidth={1.75} />
                             </button>
                             <Link href={`/esim/zones/${zone.zoneId}`} className="text-body font-semibold hover:underline focus-visible:outline-2 focus-visible:outline-primary">
@@ -201,7 +200,7 @@ export function PlansClient() {
                             </Link>
                             {zone.demoZone ? <DemoZoneChip /> : null}
                             <span className="text-body text-fg-3">
-                              · {zone.sponsor} · {zone.countryCount} countr{zone.countryCount === 1 ? "y" : "ies"} · {rows.length} template{rows.length === 1 ? "" : "s"}
+                              · {zone.sponsor} · {t(zone.countryCount === 1 ? "{n} country" : "{n} countries", { n: zone.countryCount })} · {t(rows.length === 1 ? "{n} template" : "{n} templates", { n: rows.length })}
                             </span>
                           </span>
                         </td>
@@ -222,6 +221,7 @@ export function PlansClient() {
 
 /** A count that shows the full list on hover. */
 function CountList({ items, label, render }: { items: string[]; label: string; render?: (x: string) => ReactNode }) {
+  const { t } = useI18n();
   if (!items.length) return <>0</>;
   return (
     <Tooltip
@@ -232,11 +232,11 @@ function CountList({ items, label, render }: { items: string[]; label: string; r
               {render ? render(x) : x}
             </span>
           ))}
-          {items.length > 40 ? <span className="text-fg-3">and {items.length - 40} more</span> : null}
+          {items.length > 40 ? <span className="text-fg-3">{t("and {n} more", { n: items.length - 40 })}</span> : null}
         </span>
       }
     >
-      <button type="button" aria-label={`${items.length} ${label}`} className="underline decoration-dotted underline-offset-4">
+      <button type="button" aria-label={`${items.length} ${t(label)}`} className="underline decoration-dotted underline-offset-4">
         {items.length}
       </button>
     </Tooltip>
@@ -244,15 +244,16 @@ function CountList({ items, label, render }: { items: string[]; label: string; r
 }
 
 function TemplateRow({ p, isAdmin, extra }: { p: Plan; isAdmin: boolean; extra: Set<OptionalColumn> }) {
+  const { t, name, country } = useI18n();
   return (
     <tr className="border-b border-border/60 transition-colors hover:bg-surface-3/40 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2.5" data-template={p.name}>
       <td className="!whitespace-normal">
         <Link href={`/esim/plans/${p.id}`} className="font-medium hover:underline focus-visible:outline-2 focus-visible:outline-primary">
-          {p.name}
+          {name(p.name)}
         </Link>
         {p.match ? (
           <span className="mt-0.5 block text-small text-fg-3" data-testid="search-match">
-            matches: {p.match}
+            {t("matches: {match}", { match: p.match })}
           </span>
         ) : null}
       </td>
@@ -268,7 +269,7 @@ function TemplateRow({ p, isAdmin, extra }: { p: Plan; isAdmin: boolean; extra: 
           label="countries"
           render={(iso) => (
             <>
-              {countryFlag(iso)} {regionNames?.of(iso) ?? iso}
+              {countryFlag(iso)} {country(iso)}
             </>
           )}
         />
@@ -293,13 +294,17 @@ function TemplateRow({ p, isAdmin, extra }: { p: Plan; isAdmin: boolean; extra: 
       <td className="min-w-[108px] !whitespace-normal">{recurringShort(p.recurring)}</td>
       <td>
         {p.throttling ? (
-          <Tooltip content={`${p.throttling.thresholds.map((t) => `${t.percent}% → ${formatSpeed(t.kbps)}`).join(", ")}; ${p.throttling.onFail === "keep" ? "keep using without limit" : "block the package"} if the limit can't be applied`}>
+          <Tooltip
+            content={t(p.throttling.onFail === "keep" ? "{limits}; keep using without limit if the limit can't be applied" : "{limits}; block the package if the limit can't be applied", {
+              limits: p.throttling.thresholds.map((x) => `${x.percent}% → ${formatSpeed(x.kbps)}`).join(", "),
+            })}
+          >
             <button type="button" className="underline decoration-dotted underline-offset-4">
-              On
+              {t("On")}
             </button>
           </Tooltip>
         ) : (
-          <span className="text-fg-3">Off</span>
+          <span className="text-fg-3">{t("Off")}</span>
         )}
       </td>
       {isAdmin ? (
@@ -310,10 +315,12 @@ function TemplateRow({ p, isAdmin, extra }: { p: Plan; isAdmin: boolean; extra: 
                 {formatPerGb(p.costPerMb.min)} – {formatPerGb(p.costPerMb.max)}
               </span>
               <span className="mt-0.5 flex items-center gap-1 text-small text-fg-3">
-                typically {formatPerGb(p.costPerMb.typical)}
+                {t("typically {price}", { price: formatPerGb(p.costPerMb.typical) })}
                 {p.spreadRatio && p.spreadRatio > 3 ? (
-                  <Tooltip content={`The most expensive network costs ${p.spreadRatio.toFixed(0)} times the cheapest. The hold covers all the data on the most expensive network, so it's high${p.holdOverride ? "; this template uses a hold set by the admin instead" : "; consider a hold override"}.`}>
-                    <button type="button" aria-label={`Large price spread: ${p.spreadRatio.toFixed(0)} times`} className="text-warning">
+                  <Tooltip
+                    content={t("The most expensive network costs {n} times the cheapest: the same data costs much more there, so the buyer's credit runs out faster on those networks.", { n: p.spreadRatio.toFixed(0) })}
+                  >
+                    <button type="button" aria-label={t("Large price spread: {n} times", { n: p.spreadRatio.toFixed(0) })} className="text-warning">
                       <AlertTriangle className="size-3.5" strokeWidth={1.75} />
                     </button>
                   </Tooltip>
@@ -326,21 +333,14 @@ function TemplateRow({ p, isAdmin, extra }: { p: Plan; isAdmin: boolean; extra: 
         </td>
       ) : null}
       <td className="text-right tabular">
-        {formatMoney(p.holdOverride ?? p.defaultHold)}
-        {p.holdOverride ? (
-          <Tooltip content="Hold set by the admin (override) instead of the calculated one.">
-            <button type="button" aria-label="Hold override" className="ml-1 text-fg-3">
-              *
-            </button>
-          </Tooltip>
-        ) : null}
+        {p.costPerMb ? formatMoney((p.dataBytes / 1048576) * p.costPerMb.typical) : "-"}
       </td>
       <td>
         <span className="flex items-center gap-2">
           <StatusChip status={TEMPLATE_STATUS_CHIP[p.status]} />
           {p.allowedResellerIds ? (
             <Tooltip content="Only some resellers may sell it (template Settings).">
-              <span className="text-small text-fg-3">{p.allowedResellerIds.length} only</span>
+              <span className="text-small text-fg-3">{t("{n} only", { n: p.allowedResellerIds.length })}</span>
             </Tooltip>
           ) : null}
         </span>

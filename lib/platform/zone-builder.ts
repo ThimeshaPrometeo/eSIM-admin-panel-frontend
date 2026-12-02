@@ -5,11 +5,11 @@
  *
  * - Price statistics: min / median / max €/GB over the priced networks, and
  *   the spread (max ÷ min) with its warning.
- * - The default hold: data × the zone's most expensive network × (1 + markup).
- *   The most expensive network "sets the default hold".
+ * - A typical package's cost: data × the zone's median network × (1 + markup).
  * - Builder filters: sponsor (by the caller), region search, technology,
  *   "exclude networks above €X/GB", "exclude networks without price".
  */
+import { tr } from "@/lib/i18n/translate";
 import { GB_BYTES } from "./template-form";
 
 /** A network as the builder and zone pages see it: supplier €/MB in the zone's sponsor (null = no price). */
@@ -43,18 +43,11 @@ export function priceStats(nets: readonly Pick<ZoneNetworkRow, "costPerMb">[]): 
   return { min: v[0]!, median, max: v[v.length - 1]!, spread: v[v.length - 1]! / v[0]! };
 }
 
-/** The network that sets the default hold: the most expensive priced one. */
-export function holdSetter<T extends Pick<ZoneNetworkRow, "costPerMb">>(nets: readonly T[]): T | null {
-  let best: T | null = null;
-  for (const n of nets) if (n.costPerMb !== null && n.costPerMb > 0 && (!best || n.costPerMb > best.costPerMb!)) best = n;
-  return best;
-}
-
-/** Default hold in EUR (2 decimals): data × the dearest €/MB × (1 + markup). Null when nothing is priced. */
-export function defaultHold(nets: readonly Pick<ZoneNetworkRow, "costPerMb">[], dataBytes: number, markupPercent: number): number | null {
-  const top = holdSetter(nets);
-  if (!top) return null;
-  const v = (dataBytes / (GB_BYTES / MB_PER_GB)) * top.costPerMb! * (1 + markupPercent / 100);
+/** A typical package's cost in EUR (2 decimals): data × the median €/MB × (1 + markup). Null when nothing is priced. */
+export function typicalCost(nets: readonly Pick<ZoneNetworkRow, "costPerMb">[], dataBytes: number, markupPercent: number): number | null {
+  const stats = priceStats(nets);
+  if (!stats) return null;
+  const v = (dataBytes / GB_BYTES) * stats.median * (1 + markupPercent / 100);
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
 
@@ -85,8 +78,8 @@ export type ZoneSummary = {
   networks: number;
   unpriced: number;
   stats: PriceStats | null;
-  /** Default hold for the sample data amount at the default markup. */
-  sampleHold: number | null;
+  /** A typical package of the sample data amount at the default markup (median network). */
+  sampleTypical: number | null;
   sampleGb: number;
 };
 
@@ -97,7 +90,7 @@ export function zoneSummary(selected: readonly ZoneNetworkRow[], sampleGb: numbe
     networks: selected.length,
     unpriced: selected.filter((n) => !(n.costPerMb !== null && n.costPerMb > 0)).length,
     stats: priceStats(selected),
-    sampleHold: defaultHold(selected, sampleGb * GB_BYTES, markupPercent),
+    sampleTypical: typicalCost(selected, sampleGb * GB_BYTES, markupPercent),
     sampleGb,
   };
 }
@@ -106,10 +99,10 @@ export function zoneSummary(selected: readonly ZoneNetworkRow[], sampleGb: numbe
 export function validateZone(input: { name: string; networkIds: readonly string[] }, takenNames: readonly string[]): Record<string, string> {
   const e: Record<string, string> = {};
   const name = input.name.trim();
-  if (!name) e.name = "Enter a zone name.";
-  else if (name.length > 48) e.name = "Keep the name to 48 characters.";
-  else if (takenNames.some((x) => x.toLowerCase() === name.toLowerCase())) e.name = "A zone with this name exists. Zone names can't be reused (renaming is only in the supplier portal).";
-  if (!input.networkIds.length) e.networks = "Choose at least one network.";
+  if (!name) e.name = tr("Enter a zone name.");
+  else if (name.length > 48) e.name = tr("Keep the name to 48 characters.");
+  else if (takenNames.some((x) => x.toLowerCase() === name.toLowerCase())) e.name = tr("A zone with this name exists. Zone names can't be reused (renaming is only in the supplier portal).");
+  if (!input.networkIds.length) e.networks = tr("Choose at least one network.");
   return e;
 }
 
@@ -124,45 +117,4 @@ export function countryExtremes(nets: readonly ZoneNetworkRow[]): Map<string, { 
     out.set(iso2, { cheapest: sorted[0]!.id, dearest: sorted[sorted.length - 1]!.id });
   }
   return out;
-}
-
-export type ReserveAdvice = {
-  /** The most expensive priced networks, dearest first (up to 3). */
-  top: { id: string; iso2: string; country: string; operator: string; perGb: number }[];
-  medianPerGb: number;
-  maxPerGb: number;
-  /** What a package of `sampleGb` reserves from a reseller's wallet at the markup (sized for the dearest network). */
-  sampleReserve: number;
-  /** What a typical package of `sampleGb` costs the reseller (median network, same markup). */
-  sampleTypical: number;
-  /** The most expensive price is above `threshold` × the median: the reserve is high on this zone. */
-  high: boolean;
-  /** For "Build a zone without expensive networks": €/GB just above threshold × median (rounded up to 10 cents). */
-  suggestedMaxPerGb: number;
-};
-
-/**
- * The zone page's "Reserve per package" card: the reserve is sized for the
- * most expensive network, so a few dear networks can make it far larger than
- * what a typical package costs. Null when nothing is priced.
- */
-export function reserveAdvice(nets: readonly ZoneNetworkRow[], sampleGb: number, markupPercent: number, threshold: number): ReserveAdvice | null {
-  const stats = priceStats(nets);
-  if (!stats) return null;
-  const m = 1 + markupPercent / 100;
-  const top = nets
-    .filter((n) => n.costPerMb !== null && n.costPerMb > 0)
-    .sort((a, b) => b.costPerMb! - a.costPerMb!)
-    .slice(0, 3)
-    .map((n) => ({ id: n.id, iso2: n.iso2, country: n.country, operator: n.operator, perGb: n.costPerMb! * MB_PER_GB }));
-  const cents = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100;
-  return {
-    top,
-    medianPerGb: stats.median,
-    maxPerGb: stats.max,
-    sampleReserve: cents(sampleGb * stats.max * m),
-    sampleTypical: cents(sampleGb * stats.median * m),
-    high: stats.max > threshold * stats.median,
-    suggestedMaxPerGb: Math.ceil(((threshold * stats.median) + 1e-9) * 10) / 10,
-  };
 }

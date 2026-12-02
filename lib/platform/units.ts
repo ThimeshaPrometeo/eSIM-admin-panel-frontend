@@ -1,4 +1,5 @@
 /** Data amounts (spec 9): bytes in, binary units out. 1 MB = 1,048,576 bytes. */
+import { numberLocale } from "@/lib/i18n/store";
 export type DataUnit = "MB" | "GB" | "TB";
 export const DATA_UNITS: DataUnit[] = ["MB", "GB", "TB"];
 export const BYTES: Record<DataUnit, number> = { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
@@ -23,7 +24,7 @@ export function formatBytes(bytes: number, unit: DataUnit | "auto" = "auto", dec
   const u = unit === "auto" ? autoUnit(bytes) : unit;
   const v = toUnit(bytes, u);
   const d = decimals ?? (Number.isInteger(v) ? 0 : Math.abs(v) >= 100 ? 0 : 1);
-  return `${v.toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d })} ${u}`;
+  return `${v.toLocaleString(numberLocale(), { minimumFractionDigits: d, maximumFractionDigits: d })} ${u}`;
 }
 
 /** A plan size: "1 GB", "500 MB". */

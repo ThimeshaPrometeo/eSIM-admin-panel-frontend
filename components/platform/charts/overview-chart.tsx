@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Popover } from "radix-ui";
 import { Info } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceDot, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
+import { translate, useI18n, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ChartBox } from "./chart-box";
 import { AXIS, ChartFrame, GRID } from "./chart-kit";
@@ -29,9 +30,10 @@ export const OVERVIEW_SYNC_ID = "overview-days";
 
 /** What "estimated" means, in plain words (shown from the chart's info button). */
 export const ESTIMATE_EXPLAINED =
-  "Today's figures are estimated at the highest network price in each zone and are corrected overnight with exact per-network prices.";
+  "Today's figures are estimated at each eSIM's last known network price (or the zone's median price) and are corrected overnight with exact per-network prices.";
 
 function EstimateInfo() {
+  const { t } = useI18n();
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -40,14 +42,14 @@ function EstimateInfo() {
           className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] text-fg-3 transition-colors hover:bg-surface-3/60 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
         >
           <span aria-hidden="true" className="h-2 w-2.5 rounded-[2px] bg-current opacity-40" />
-          Estimated
+          {t("Estimated")}
           <Info className="size-3" strokeWidth={1.75} aria-hidden="true" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="bottom" align="end" sideOffset={6} className="glass-pop z-50 max-w-[320px] rounded-[12px] px-3.5 py-3 text-small leading-[1.5] text-fg-2 outline-none">
-          <p className="mb-1 font-semibold text-fg">What&apos;s estimated?</p>
-          {ESTIMATE_EXPLAINED}
+          <p className="mb-1 font-semibold text-fg">{t("What's estimated?")}</p>
+          {t(ESTIMATE_EXPLAINED)}
           <Popover.Arrow className="fill-[var(--glass-strong)]" />
         </Popover.Content>
       </Popover.Portal>
@@ -65,7 +67,7 @@ export function TrendChart({
   average,
   syncId,
   onSelect,
-  selectHint = "Click to open this day",
+  selectHint,
   switcher,
   overflowFormat,
 }: {
@@ -88,6 +90,7 @@ export function TrendChart({
   /** Short format for the marker on an estimated bar taller than the scale ("€2.4k"). */
   overflowFormat?: (v: number) => string;
 }) {
+  const { t } = useI18n();
   // bars grow in once; later updates (a background refresh, a filter) change in place
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
@@ -96,7 +99,7 @@ export function TrendChart({
   }, []);
   const anyEstimated = data.some((d) => d.estimated);
   const stacked = segments.length > 1;
-  // estimated days are priced provisionally (zone's highest price) and can tower over the rest:
+  // estimated days are priced provisionally and can still run above the final days (a busy day, a dear network):
   // the scale follows the final days and taller estimated bars are clipped with their value on top
   const finalMax = Math.max(0, ...data.filter((d) => !d.estimated).map((d) => d.total));
   const cap = finalMax > 0 && data.some((d) => d.estimated && d.total > finalMax * 1.3) ? finalMax * 1.3 : null;
@@ -110,7 +113,7 @@ export function TrendChart({
           <div className="flex items-center gap-2">
             {anyEstimated ? <EstimateInfo /> : null}
             {switcher ? (
-              <div role="radiogroup" aria-label="Measure" className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-border p-0.5">
+              <div role="radiogroup" aria-label={t("Measure")} className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-border p-0.5">
                 {switcher.options.map(([v, l]) => (
                   <button
                     key={v}
@@ -168,8 +171,8 @@ export function TrendChart({
                         <span className={r.strong ? "font-semibold text-fg tabular" : "text-fg tabular"}>{r.value}</span>
                       </div>
                     ))}
-                    {p.estimated ? <p className="mt-1.5 text-[11px] text-warning">Estimated: final after Yesim&apos;s nightly report</p> : null}
-                    {onSelect ? <p className="mt-1 text-[11px] text-fg-3">{selectHint}</p> : null}
+                    {p.estimated ? <p className="mt-1.5 text-[11px] text-warning">{t("Estimated: final after Yesim's nightly report")}</p> : null}
+                    {onSelect ? <p className="mt-1 text-[11px] text-fg-3">{selectHint ?? t("Click to open this day")}</p> : null}
                   </div>
                 );
               }}
@@ -181,7 +184,7 @@ export function TrendChart({
                 strokeDasharray="4 4"
                 strokeOpacity={0.9}
                 ifOverflow="extendDomain"
-                label={{ value: "avg", position: "insideTopRight", fill: "var(--text-3)", fontSize: 10 }}
+                label={{ value: t("avg"), position: "insideTopRight", fill: "var(--text-3)", fontSize: 10 }}
               />
             ) : null}
             {/* clipped estimated bars: their value at the top of the scale (independent of the bars' grow-in) */}
@@ -248,11 +251,11 @@ function overflowMarks(data: TrendRow[], cap: number): TrendRow[] {
 }
 
 /** The daily average and the best day of a series, for a chart's subtitle and average line. */
-export function trendInsight(rows: TrendRow[], format: (v: number) => string, per: "day" | "month" | "year" = "day"): { text: string; average: number | null } {
+export function trendInsight(rows: TrendRow[], format: (v: number) => string, per: "day" | "month" | "year" = "day", lang: Lang = "en"): { text: string; average: number | null } {
   // final days only: estimated days are priced provisionally until the nightly report
   const days = rows.filter((r) => r.total > 0 && !r.estimated);
   if (!days.length) return { text: "", average: null };
   const average = days.reduce((a, r) => a + r.total, 0) / days.length;
   const best = days.reduce((a, r) => (r.total > a.total ? r : a));
-  return { text: `avg ${format(average)}/${per} · best ${best.label} ${format(best.total)}`, average };
+  return { text: translate(lang, "avg {avg}/{per} · best {label} {best}", { avg: format(average), per: translate(lang, per), label: best.label, best: format(best.total) }), average };
 }

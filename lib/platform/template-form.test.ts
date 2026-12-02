@@ -65,8 +65,7 @@ describe("package template wizard: validation (same for steps and 'Show all fiel
     expect(errs({ recurringOn: true, renewals: "0" }).renewals).toBeTruthy();
   });
 
-  it("review: hold override above €0, and at least one reseller when not all", () => {
-    expect(errs({ holdOverrideOn: true, holdOverride: "" }).holdOverride).toBeTruthy();
+  it("review: at least one reseller when not all", () => {
     expect(errs({ resellers: [] }).resellers).toBeTruthy();
     expect(errs({ resellers: ["r3"] })).toEqual({});
   });
@@ -83,7 +82,7 @@ describe("package template values", () => {
   it("builds the API input (data only, throttling and recurring only when on)", () => {
     const input = toTemplateInput({ ...valid, costEur: "45", throttlingOn: true, onFail: "block", thresholds: [{ percent: "80", kbps: "1024" }, { percent: "", kbps: "" }], recurringOn: true, renewals: "5", resellers: ["r3"] });
     expect(input).toMatchObject({ sponsor: "SP05", costEur: 45, validityDays: 31, throttling: { thresholds: [{ percent: 80, kbps: 1024 }], onFail: "block" }, recurring: { period: "monthly", every: 1, renewals: 5, carryOver: false }, status: "available", priority: 1, allowedResellerIds: ["r3"] });
-    expect(toTemplateInput(valid)).toMatchObject({ throttling: null, recurring: null, holdOverride: null, allowedResellerIds: null, costEur: null });
+    expect(toTemplateInput(valid)).toMatchObject({ throttling: null, recurring: null, allowedResellerIds: null, costEur: null });
   });
 
   it("speaks the supplier's speeds and renewals plainly", () => {
@@ -153,10 +152,10 @@ describe("recurring: commitment and simulation", () => {
     expect(totalCommitment(null, 20 * GB_BYTES, 65)).toBe("20 GB, one package");
   });
 
-  it("simulate: each renewal's date (a month = the 31-day validity) and its hold", () => {
+  it("simulate: each renewal's date (a month = the 31-day validity) and its expected cost", () => {
     const sim = simulateSeries(seven, 31, "2026-12-01", 99.23);
     expect(sim).toHaveLength(7);
-    expect(sim[0]).toEqual({ index: 1, startsOn: "2026-12-01", hold: 99.23, label: "Month 1 of 7" });
+    expect(sim[0]).toEqual({ index: 1, startsOn: "2026-12-01", expectedCost: 99.23, label: "Month 1 of 7" });
     expect(sim[1]!.startsOn).toBe("2027-01-01");
     expect(sim[6]).toMatchObject({ startsOn: "2027-06-05", label: "Month 7 of 7" });
     expect(simulateSeries({ ...seven, renewals: null }, 31, "2026-12-01", 10, 12)).toHaveLength(12);

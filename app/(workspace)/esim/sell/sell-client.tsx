@@ -3,9 +3,9 @@
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { AlertTriangle, ArrowLeft, ArrowRight, Calendar, Check, CircleSlash, Clock, Download, Mail, Search, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calendar, Check, CircleSlash, Clock, Download, Mail, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,24 +16,36 @@ import { EmailQrDialog } from "@/components/platform/esim-dialogs";
 import { EsimCard } from "@/components/platform/esim-card";
 import { CopyButton, PriceRangeText } from "@/components/platform/fields";
 import { GlassCard } from "@/components/platform/glass-card";
-import { EmptyState, PageHeader } from "@/components/platform/primitives";
+import { PageHeader } from "@/components/platform/primitives";
 import { usePlatform } from "@/contexts/platform-context";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
-import { catalogueApi } from "@/lib/api/catalogue";
 import { errorMessage, ApiError } from "@/lib/api/errors";
 import { esimsApi, type SimulatedOutcome } from "@/lib/api/esims";
 import { operationsApi } from "@/lib/api/operations";
-import { peopleApi } from "@/lib/api/people";
-import { countryFlag } from "@/lib/platform/coverage";
 import { formatDateTime } from "@/lib/platform/dates";
 import { formatMoney, toNumber } from "@/lib/platform/money";
 import type { ActivationInput, CatalogueItem, Customer, SellResult } from "@/lib/platform/types";
 import { formatPlanData } from "@/lib/platform/units";
-import { recurringShort, totalCommitment } from "@/lib/platform/template-form";
+import { totalCommitment } from "@/lib/platform/template-form";
 import { cn } from "@/lib/utils";
+import { CustomerPicker } from "@/components/platform/esim-sections";
+import { PackageStep, perGbRangeText, type Destination } from "@/components/platform/sell-package-step";
+import { esimDisplayName } from "@/lib/platform/esim-rules";
+import { useI18n } from "@/lib/i18n";
+import { CreditBanner } from "@/components/platform/credit-banner";
+import { creditTone, daysLeftText } from "@/lib/platform/credit";
 
 const STEPS = ["Package", "Customer", "Activation", "Confirm"] as const;
+
+/** A country's English name from its ISO code (for a destination passed in the URL). */
+function regionName(iso2: string) {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(iso2.toUpperCase()) ?? iso2;
+  } catch {
+    return iso2;
+  }
+}
 
 function newKey() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -46,11 +58,15 @@ export function SellClient() {
   const country = params.get("country");
   const { isDemo } = usePlatform();
   const { isTenant } = usePermission();
+  const { t } = useI18n();
   const esim = useResource(() => esimsApi.getEsim(esimId!), [esimId], !!esimId);
   const addPlan = !!esimId;
 
   const [step, setStep] = useState(0);
   const [plan, setPlan] = useState<CatalogueItem | null>(null);
+  // destination first; `?country=` (e.g. from Coverage) starts with it chosen
+  const [destination, setDestination] = useState<Destination | null>(() => (country ? { iso2: country, name: regionName(country) } : null));
+  const wallet = useResource(() => esimsApi.getSellWallet(), ["sell-wallet"]);
   const [customer, setCustomer] = useState<Customer | null>(null);
   // `?customer=<id>` (from a customer's page) starts with that customer chosen
   const presetId = params.get("customer");
@@ -70,7 +86,14 @@ export function SellClient() {
   const [firstKey] = useState(newKey);
   const key = useRef<string>(firstKey);
 
-  const steps = addPlan ? STEPS.filter((s) => s !== "Customer") : STEPS;
+  // Assign package: the Customer step starts with the eSIM's current customer (keep, change or clear)
+  const [esimCustomerApplied, setEsimCustomerApplied] = useState(false);
+  if (addPlan && !esimCustomerApplied && esim.data) {
+    setEsimCustomerApplied(true);
+    const d = esim.data;
+    if (d.customerId) setCustomer({ id: d.customerId, name: d.customerName ?? "", email: d.customerEmail ?? "", phone: "", resellerId: d.resellerId, resellerName: d.resellerName, esimCount: 0, createdAt: "" });
+  }
+  const steps = STEPS;
   const at = steps[step]!;
   const go = (n: number) => {
     setStep(n);
@@ -103,28 +126,51 @@ export function SellClient() {
         description={
           addPlan
             ? esim.data
-              ? `Assigning a package to eSIM ${esim.data.iccid}${esim.data.customerName ? ` (${esim.data.customerName})` : ""}.`
+              ? t("Assigning a package to {name} (ICCID {iccid}).", { name: esimDisplayName(esim.data), iccid: esim.data.iccid })
               : "Assigning a package to an eSIM."
-            : isTenant
-              ? "A direct sale: charged to the house wallet at supplier cost."
-              : "Pick a package template; your wallet reserves the package's hold and usage is charged per MB."
+            : "Sell an eSIM to your customer."
+        }
+        actions={
+          <span className="flex items-center gap-2 text-body" data-testid="sell-wallet">
+            {wallet.data?.direct ? <span className="inline-flex h-6 items-center rounded-full border border-border px-2.5 text-small font-medium text-fg-2">{t("Direct sale")}</span> : null}
+            <span className="text-fg-2">{t("Credit:")}</span>
+            {wallet.data ? (
+              <span className={cn("font-semibold tabular", creditTone(wallet.data.creditStatus))}>
+                {formatMoney(wallet.data.credit)}
+                <span className="font-normal text-fg-2"> · {daysLeftText(wallet.data.daysLeft, wallet.data.creditStatus)}</span>
+              </span>
+            ) : (
+              <Skeleton className="h-5 w-20" />
+            )}
+          </span>
         }
       />
+      {wallet.data && wallet.data.creditStatus !== "ok" ? (
+        <CreditBanner status={wallet.data.creditStatus} credit={wallet.data.credit} daysLeft={wallet.data.daysLeft} outstanding={wallet.data.outstanding} house={wallet.data.direct} topupHref={wallet.data.direct ? "/esim/wallets/w-house" : "/esim/wallet?request=1"} />
+      ) : null}
       <Stepper steps={steps as unknown as string[]} current={step} onJump={(i) => i < step && go(i)} />
 
-<FitScroll>
       {at === "Package" ? (
-        <PlanStep
+        <PackageStep
           sponsor={addPlan ? (esim.data?.sponsor ?? null) : null}
-          country={country}
+          destination={destination}
+          onDestination={setDestination}
           selected={plan}
-          onPick={(p) => {
-            setPlan(p);
-            go(step + 1);
-          }}
+          onSelect={setPlan}
+          onContinue={() => go(step + 1)}
+          stopped={!!wallet.data?.stopped}
         />
-      ) : at === "Customer" ? (
-        <CustomerStep value={customer} onChange={setCustomer} onBack={() => go(step - 1)} onNext={() => go(step + 1)} />
+      ) : (
+<FitScroll>
+      {at === "Customer" ? (
+        <CustomerStep
+          value={customer}
+          onChange={setCustomer}
+          onBack={() => go(step - 1)}
+          onNext={() => go(step + 1)}
+          esim={addPlan && esim.data ? { resellerId: esim.data.resellerId, customerId: esim.data.customerId, customerName: esim.data.customerName } : null}
+          scoped={addPlan && isTenant}
+        />
       ) : at === "Activation" ? (
         <ActivationStep value={activation} onChange={setActivation} onBack={() => go(step - 1)} onNext={() => go(step + 1)} />
       ) : plan ? (
@@ -143,16 +189,19 @@ export function SellClient() {
           refusal={refusal}
           onBack={() => go(step - 1)}
           onSubmit={submit}
+          destination={destination}
         />
       ) : null}
       </FitScroll>
+      )}
     </FitPage>
   );
 }
 
 function Stepper({ steps, current, onJump }: { steps: string[]; current: number; onJump: (i: number) => void }) {
+  const { t } = useI18n();
   return (
-    <ol className="glass-card relative flex items-center gap-2 overflow-x-auto !rounded-full p-1.5" aria-label="Steps">
+    <ol className="glass-card relative flex items-center gap-2 overflow-x-auto !rounded-full p-1.5" aria-label={t("Steps")}>
       {steps.map((s, i) => (
         <li key={s} className="flex flex-1 items-center">
           <button
@@ -167,7 +216,7 @@ function Stepper({ steps, current, onJump }: { steps: string[]; current: number;
             <span className={cn("grid size-5 place-items-center rounded-full text-[11px] tabular", i < current ? "bg-accent text-[#04110c]" : i === current ? "bg-primary-solid text-on-solid" : "border border-border-strong")}>
               {i < current ? <Check className="size-3" strokeWidth={2.5} /> : i + 1}
             </span>
-            {s}
+            {t(s)}
           </button>
         </li>
       ))}
@@ -175,174 +224,43 @@ function Stepper({ steps, current, onJump }: { steps: string[]; current: number;
   );
 }
 
-/** `sponsor`: assigning to an eSIM, only templates of its sponsor fit. */
-function PlanStep({ country, selected, onPick, sponsor }: { country: string | null; selected: CatalogueItem | null; onPick: (p: CatalogueItem) => void; sponsor: string | null }) {
-  const [q, setQ] = useState("");
-  const [iso, setIso] = useState<string | null>(country);
-  const all = useResource(() => catalogueApi.listPlansCatalogue({ q, country: iso }), [q, iso]);
-  const data = all.data?.filter((p) => !sponsor || p.sponsor === sponsor);
-  const loading = all.loading;
-  const countries = useResource(() => catalogueApi.listCoverageCountries({}), ["sell-countries"]);
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative w-full sm:w-80">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-3" strokeWidth={1.5} />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a package template or a country" aria-label="Search package templates" className="pl-9" />
-        </div>
-        <Select value={iso ?? "all"} onValueChange={(v) => setIso(v === "all" ? null : v)}>
-          <SelectTrigger className="w-full sm:w-64" aria-label="Country">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Any country</SelectItem>
-            {(countries.data ?? [])
-              .filter((c) => c.planCount > 0)
-              .map((c) => (
-                <SelectItem key={c.iso2} value={c.iso2}>
-                  {countryFlag(c.iso2)} {c.name}
-                </SelectItem>
-              ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {loading && !data ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-56 rounded-card" />
-          ))}
-        </div>
-      ) : !data?.length ? (
-        <GlassCard>
-          <EmptyState illustration="globe" title="No package templates match" description="Try another country or search." />
-        </GlassCard>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {data.map((p) => (
-            <PlanCard key={`${p.planId}-${p.resellerPlanId ?? ""}`} plan={p} selected={selected?.planId === p.planId && selected?.resellerPlanId === p.resellerPlanId} onPick={() => onPick(p)} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PlanCard({ plan, selected, onPick }: { plan: CatalogueItem; selected: boolean; onPick: () => void }) {
-  const [open, setOpen] = useState(false);
-  const flags = plan.countries.slice(0, 8);
-  return (
-    <GlassCard interactive className={cn("flex flex-col gap-4", selected && "ring-2 ring-primary")}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          {plan.resellerPlanId ? <p className="mb-1 inline-flex items-center gap-1 text-small font-medium text-accent"><Sparkles className="size-3.5" strokeWidth={1.5} />Your template</p> : null}
-          <h3 className="truncate text-section font-semibold">{plan.name}</h3>
-          <p className="text-small text-fg-3">{plan.resellerPlanId ? `${plan.basePlanName} · ` : ""}{plan.zoneName} · {plan.sponsor}</p>
-          <p className="text-small text-fg-2" data-testid="template-recurring">{plan.recurring ? recurringShort(plan.recurring) : "One package"}{plan.hotspot ? "" : " · no hotspot"}</p>
-        </div>
-        <div className="text-right">
-          <p className="text-section font-semibold tabular">{formatPlanData(plan.dataBytes)}</p>
-          <p className="text-small text-fg-3">{plan.validityDays} days</p>
-        </div>
-      </div>
-      <div>
-        <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 text-small text-fg-2 hover:text-fg" aria-expanded={open}>
-          <span className="flex -space-x-1">{flags.map((c) => <span key={c} className="text-[15px]">{countryFlag(c)}</span>)}</span>
-          Works in {plan.countries.length} {plan.countries.length === 1 ? "country" : "countries"}
-        </button>
-        {open ? <p className="mt-2 max-h-28 overflow-y-auto text-small leading-6 text-fg-2">{plan.countries.map((c) => countryFlag(c)).join(" ")}</p> : null}
-      </div>
-      <div className="rounded-control border border-border px-3 py-2.5 text-small">
-        <p className="text-fg-3">Price per GB</p>
-        <PriceRangeText perGb={plan.perGb} className="text-body" />
-        <p className="mt-1 text-fg-3">
-          Hold <span className="font-medium text-fg tabular">{formatMoney(plan.hold)}</span>
-          {plan.sellingPrice ? <span> · you charge {formatMoney(plan.sellingPrice)}</span> : null}
-        </p>
-      </div>
-      <Button className="mt-auto" variant={selected ? "primary" : "secondary"} onClick={onPick} arrow>
-        Choose template
-      </Button>
-    </GlassCard>
-  );
-}
-
-function CustomerStep({ value, onChange, onBack, onNext }: { value: Customer | null; onChange: (c: Customer | null) => void; onBack: () => void; onNext: () => void }) {
-  const id = useId();
-  const [q, setQ] = useState("");
-  const { data } = useResource(() => peopleApi.listCustomers({ q }), [q]);
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [busy, setBusy] = useState(false);
+function CustomerStep({
+  value,
+  onChange,
+  onBack,
+  onNext,
+  esim,
+  scoped,
+}: {
+  value: Customer | null;
+  onChange: (c: Customer | null) => void;
+  onBack: () => void;
+  onNext: () => void;
+  /** Assign package: the eSIM's owner and current customer. */
+  esim: { resellerId: string | null; customerId: string | null; customerName: string | null } | null;
+  scoped: boolean;
+}) {
+  const changed = esim && (value?.id ?? null) !== esim.customerId;
+  const { t } = useI18n();
   return (
     <GlassCard className="flex flex-col gap-5">
       <div>
-        <h2 className="text-section font-semibold">Customer (optional)</h2>
-        <p className="text-body text-fg-2">Link the eSIM to a customer to find it later and email them the QR code.</p>
+        <h2 className="text-section font-semibold">{t("Customer (optional)")}</h2>
+        <p className="text-body text-fg-2">
+          {esim
+            ? esim.customerId
+              ? t("This eSIM belongs to {name}. Keep them, choose another customer, or none.", { name: esim.customerName ?? "" })
+              : t("This eSIM has no customer yet. Link one to find it later and email them the QR code.")
+            : t("Link the eSIM to a customer to find it later and email them the QR code.")}
+        </p>
       </div>
-      {!creating ? (
-        <>
-          <div className="relative sm:w-96">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-3" strokeWidth={1.5} />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customers" aria-label="Search customers" className="pl-9" />
-          </div>
-          <ul className="grid max-h-72 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3" role="listbox" aria-label="Customers">
-            {(data ?? []).slice(0, 24).map((c) => (
-              <li key={c.id}>
-                <button
-                  role="option"
-                  aria-selected={value?.id === c.id}
-                  onClick={() => onChange(value?.id === c.id ? null : c)}
-                  className={cn("flex w-full flex-col rounded-control border px-3 py-2 text-left transition-colors", value?.id === c.id ? "border-primary bg-surface-3" : "border-border hover:bg-surface-3/50")}
-                >
-                  <span className="text-body font-medium">{c.name}</span>
-                  <span className="truncate text-small text-fg-3">{c.email}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Button variant="link" className="self-start px-0" onClick={() => setCreating(true)}>
-            Add a new customer
-          </Button>
-        </>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field id={`${id}-n`} label="Name">
-            <Input id={`${id}-n`} value={name} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <Field id={`${id}-e`} label="Email">
-            <Input id={`${id}-e`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          </Field>
-          <Field id={`${id}-p`} label="Phone">
-            <Input id={`${id}-p`} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </Field>
-          <div className="flex gap-2 sm:col-span-3">
-            <Button
-              disabled={name.trim().length < 2 || busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const c = await peopleApi.createCustomer({ name, email, phone });
-                  onChange(c);
-                  setCreating(false);
-                  toast.success("Customer added");
-                } catch (e) {
-                  toast.error(errorMessage(e));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Add customer
-            </Button>
-            <Button variant="ghost" onClick={() => setCreating(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      )}
-      <StepNav onBack={onBack} onNext={onNext} nextLabel={value ? `Continue with ${value.name}` : "Continue without a customer"} />
+      <CustomerPicker value={value} onChange={onChange} resellerId={esim?.resellerId ?? null} scoped={scoped} />
+      {changed ? (
+        <p className="text-small text-fg-2" data-testid="customer-change-note">
+          {value ? t("The eSIM's customer changes to {name} when the package is assigned.", { name: value.name }) : t("The eSIM's customer is removed when the package is assigned.")}
+        </p>
+      ) : null}
+      <StepNav onBack={onBack} onNext={onNext} nextLabel={value ? t("Continue with {name}", { name: value.name }) : "Continue without a customer"} />
     </GlassCard>
   );
 }
@@ -353,6 +271,7 @@ function ActivationStep({ value, onChange, onBack, onNext }: { value: Activation
     const now = Date.now();
     return { min: new Date(now + 3600000).toISOString().slice(0, 16), max: new Date(now + 365 * 86400000).toISOString().slice(0, 16) };
   });
+  const { t } = useI18n();
   const options = [
     { mode: "first_use" as const, icon: Sparkles, title: "On first use", text: "The package starts when the phone first connects abroad. Best for travel." },
     { mode: "now" as const, icon: Zap, title: "Activate now", text: "The package starts at once; its validity counts from now." },
@@ -360,8 +279,8 @@ function ActivationStep({ value, onChange, onBack, onNext }: { value: Activation
   ];
   return (
     <GlassCard className="flex flex-col gap-5">
-      <h2 className="text-section font-semibold">Activation</h2>
-      <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Activation">
+      <h2 className="text-section font-semibold">{t("Activation")}</h2>
+      <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label={t("Activation")}>
         {options.map((o) => (
           <button
             key={o.mode}
@@ -372,10 +291,10 @@ function ActivationStep({ value, onChange, onBack, onNext }: { value: Activation
           >
             <o.icon className="size-5 text-primary" strokeWidth={1.5} />
             <span className="text-body font-semibold">
-              {o.title}
-              {o.mode === "first_use" ? <span className="ml-2 text-small font-normal text-fg-3">Default</span> : null}
+              {t(o.title)}
+              {o.mode === "first_use" ? <span className="ml-2 text-small font-normal text-fg-3">{t("Default")}</span> : null}
             </span>
-            <span className="text-small text-fg-2">{o.text}</span>
+            <span className="text-small text-fg-2">{t(o.text)}</span>
           </button>
         ))}
       </div>
@@ -393,7 +312,6 @@ function ConfirmStep({
   plan,
   customer,
   activation,
-  setActivation,
   addPlan,
   retail,
   setRetail,
@@ -404,7 +322,9 @@ function ConfirmStep({
   refusal,
   onBack,
   onSubmit,
+  destination,
 }: {
+  destination: Destination | null;
   plan: CatalogueItem;
   customer: Customer | null;
   activation: ActivationInput;
@@ -421,39 +341,42 @@ function ConfirmStep({
   onSubmit: () => void;
 }) {
   const { data: ctx } = useResource(() => esimsApi.getSellContext(plan.planId), [plan.planId]);
-  const outstanding = toNumber(ctx?.outstanding) > 0;
-  const blockedNew = !!ctx && !ctx.enough && !addPlan;
-  const waitingAdd = !!ctx && !ctx.enough && addPlan;
-  const forcedFirstUse = blockedNew && activation.mode !== "first_use";
-  const refused = outstanding || !!ctx?.dailyLimitReached;
-  const activationLabel = activation.mode === "first_use" ? "On first use" : activation.mode === "now" ? "Activate now" : activation.start ? `On ${formatDateTime(new Date(activation.start).toISOString())}` : "On a set date";
+  // selling is blocked while the credit is at or below the stop threshold
+  const stopped = !!ctx?.stopped;
+  const refused = stopped || !!ctx?.dailyLimitReached;
+  const { t, name, country } = useI18n();
+  const where = destination ? country(destination.iso2, destination.name) : null;
+  const activationLabel = activation.mode === "first_use" ? t("On first use") : activation.mode === "now" ? t("Activate now") : activation.start ? t("On {date}", { date: formatDateTime(new Date(activation.start).toISOString()) }) : t("On a set date");
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
       <GlassCard className="flex flex-col gap-5">
-        <h2 className="text-section font-semibold">Review</h2>
+        <h2 className="text-section font-semibold">{t("Review")}</h2>
         <dl className="grid gap-4 sm:grid-cols-2">
           <Row label="Package template">
-            {plan.name} · {formatPlanData(plan.dataBytes)} · {plan.validityDays} days
+            {name(plan.name)} · {formatPlanData(plan.dataBytes)} · {t("{n} days", { n: plan.validityDays })}
           </Row>
-          <Row label="Works in">{plan.countries.length} countries ({plan.zoneName}, {plan.sponsor})</Row>
+          <Row label="Works in">{t("{n} countries ({zone}, {sponsor})", { n: plan.countries.length, zone: plan.zoneName, sponsor: plan.sponsor })}</Row>
           <Row label="Total commitment">
             <span data-testid="commitment">{totalCommitment(plan.recurring, plan.dataBytes, plan.validityDays)}</span>
-            <span className="block text-small text-fg-3" data-testid="first-hold">
-              {plan.recurring ? `First hold ${formatMoney(plan.hold)}; each renewal takes a new hold of the same amount when it starts. You can stop future renewals on the eSIM.` : `Hold ${formatMoney(plan.hold)}.`}
-            </span>
+            {plan.recurring ? <span className="block text-small text-fg-3">{t("Each renewal starts by itself while you have credit. You can stop future renewals on the eSIM.")}</span> : null}
           </Row>
-          {!addPlan ? <Row label="Customer">{customer?.name ?? <span className="text-fg-3">None</span>}</Row> : null}
+          <Row label="Customer">{customer?.name ?? <span className="text-fg-3">{t("None")}</span>}</Row>
           <Row label="Activation">{activationLabel}</Row>
-          <Row label="Price per GB">
+          <Row label={where ? t("Expected cost in {country}", { country: where }) : "Expected cost"}>
+            {plan.expected ? (
+              <span data-testid="confirm-expected">
+                <span className="tabular">~{formatMoney(plan.expected.cost)}</span>
+                <span className="block text-small text-fg-3">{perGbRangeText(plan.expected.perGb, where)}</span>
+              </span>
+            ) : (
+              <span className="text-fg-3">{where ? t("No price in {country}", { country: where }) : t("No price yet")}</span>
+            )}
+          </Row>
+          <Row label="Price per GB, all networks">
             <PriceRangeText perGb={plan.perGb} />
           </Row>
-          <Row label="Package total, by network">
-            <span className="tabular">
-              {formatMoney(plan.total.min)}–{formatMoney(plan.total.max)} <span className="text-fg-3">· typically {formatMoney(plan.total.typical)}</span>
-            </span>
-          </Row>
         </dl>
-        <p className="text-small text-fg-3">You pay per MB actually used, at the price of the network the phone is on. The hold below reserves the most the package can cost; whatever isn&apos;t used is released when it ends.</p>
+        <p className="text-small text-fg-3">{t("You pay per MB actually used, at the price of the network the phone is on, from your credit. Nothing is set aside up front; when the credit runs out, all your eSIMs stop until a top-up.")}</p>
         {ctx?.direct ? (
           <Field id="retail" label="Amount paid by the customer (optional)" hint="Recorded with the direct sale; it doesn't change any charge.">
             <Input id="retail" inputMode="decimal" value={retail} onChange={(e) => setRetail(e.target.value.replace(/[^\d.]/g, ""))} placeholder="e.g. 25.00" className="sm:w-48" />
@@ -479,44 +402,39 @@ function ConfirmStep({
       </GlassCard>
 
       <GlassCard className="flex flex-col gap-4 self-start">
-        <h2 className="text-section font-semibold">{ctx?.walletName ?? "Wallet"}</h2>
+        <h2 className="text-section font-semibold">{t(ctx?.walletName ?? "Wallet")}</h2>
         {!ctx ? (
           <Skeleton className="h-32" />
         ) : (
           <>
             <dl className="flex flex-col gap-2 text-body">
-              <Money label="Available now" value={ctx.available} />
-              <Money label={plan.recurring ? "Hold for the first package" : "Hold for this package"} value={ctx.hold} negative />
+              <Money label="Credit" value={ctx.credit} strong />
+              <div className="flex items-center justify-between text-small text-fg-2">
+                <span>{daysLeftText(ctx.daysLeft, ctx.stopped ? "stopped" : undefined)}</span>
+              </div>
               <div className="my-1 h-px bg-border" />
-              <Money label="Available after" value={ctx.enough ? ctx.after : "0"} strong />
+              <Money label={plan.recurring ? "Expected cost of the first package" : "Expected cost"} value={ctx.expectedCost} />
             </dl>
-            {outstanding ? (
+            {stopped ? (
               <Notice tone="danger" icon={CircleSlash}>
-                There&apos;s an outstanding amount of {formatMoney(ctx.outstanding)}. New packages can&apos;t be assigned until a top-up pays it.{" "}
-                <Link href="/esim/wallet" className="font-medium text-primary underline-offset-4 hover:underline">
-                  Request top-up
+                <span data-testid="sell-blocked">
+                  {ctx.direct
+                    ? t("The house wallet is out of credit. Direct sales are blocked until an admin adds credit.")
+                    : toNumber(ctx.outstanding) > 0
+                      ? t("Your credit has run out and {amount} is outstanding. New sales and packages are blocked until a top-up is approved.", { amount: formatMoney(ctx.outstanding) })
+                      : t("Your credit has run out. New sales and packages are blocked until a top-up is approved.")}
+                </span>{" "}
+                <Link href={ctx.direct ? "/esim/wallets/w-house" : "/esim/wallet?request=1"} className="font-medium text-primary underline-offset-4 hover:underline">
+                  {t(ctx.direct ? "Add credit" : "Request top-up")}
                 </Link>
               </Notice>
             ) : ctx.dailyLimitReached ? (
               <Notice tone="danger" icon={Clock}>
-                Today&apos;s sale limit is reached. Try again tomorrow.
-              </Notice>
-            ) : blockedNew ? (
-              <Notice tone="warning" icon={AlertTriangle}>
-                The eSIM is created and blocked until your wallet covers the hold. Only “On first use” activation is possible.
-                {forcedFirstUse ? (
-                  <Button variant="link" size="sm" className="mt-1 block px-0" onClick={() => setActivation({ mode: "first_use" })}>
-                    Switch to On first use
-                  </Button>
-                ) : null}
-              </Notice>
-            ) : waitingAdd ? (
-              <Notice tone="warning" icon={Clock}>
-                The package waits as Awaiting funds and starts when your wallet covers the hold.
+                {t("Today's sale limit is reached. Try again tomorrow.")}
               </Notice>
             ) : (
               <Notice tone="positive" icon={ShieldCheck}>
-                Your wallet covers the hold.
+                {t("Usage is taken from your credit as it's reported.")}
               </Notice>
             )}
             {refusal ? (
@@ -524,8 +442,8 @@ function ConfirmStep({
                 {refusal}
               </Notice>
             ) : null}
-            <Button size="lg" disabled={refused || forcedFirstUse || sending} onClick={onSubmit}>
-              {sending ? "Sending…" : addPlan ? "Assign package" : "Sell eSIM"}
+            <Button size="lg" disabled={refused || sending} onClick={onSubmit}>
+              {t(sending ? "Sending…" : addPlan ? "Assign package" : "Sell eSIM")}
             </Button>
           </>
         )}
@@ -535,18 +453,20 @@ function ConfirmStep({
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  const { t } = useI18n();
   return (
     <div>
-      <dt className="text-small text-fg-3">{label}</dt>
+      <dt className="text-small text-fg-3">{t(label)}</dt>
       <dd className="text-body">{children}</dd>
     </div>
   );
 }
 
 function Money({ label, value, negative, strong }: { label: string; value: string; negative?: boolean; strong?: boolean }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center justify-between">
-      <dt className="text-fg-2">{label}</dt>
+      <dt className="text-fg-2">{t(label)}</dt>
       <dd className={cn("tabular", strong && "text-section font-semibold")}>
         {negative ? "−" : ""}
         {formatMoney(value)}
@@ -585,35 +505,30 @@ function SellResultView({ result, addPlan, esimId, onAgain }: { result: SellResu
   const [emailQr, setEmailQr] = useState(false);
   const qr = useRef<HTMLDivElement>(null);
   const reveal = useMemo(() => "animate-rise", []);
+  const { t, name } = useI18n();
   if (result.outcome === "needs_check")
     return (
-      <ResultFrame icon={Clock} tone="warning" title="Being verified" text="The supplier didn't answer in time. Don't sell again: we're checking with the supplier, and the order updates once it's confirmed.">
+      <ResultFrame icon={Clock} tone="warning" title={t("Being verified")} text={t("The supplier didn't answer in time. Don't sell again: we're checking with the supplier, and the order updates once it's confirmed.")}>
         <Button asChild>
-          <Link href={`/esim/orders/${result.orderId}`}>Open the order</Link>
+          <Link href={`/esim/orders/${result.orderId}`}>{t("Open the order")}</Link>
         </Button>
       </ResultFrame>
     );
   if (result.outcome === "failed")
     return (
-      <ResultFrame icon={CircleSlash} tone="danger" title="The sale failed" text={`${result.reason.split(".")[0]}. No money was taken; the hold was released.`}>
+      <ResultFrame
+        icon={CircleSlash}
+        tone="danger"
+        title={t("The sale failed")}
+        text={t("{reason}. Nothing was charged.", { reason: t(`${result.reason.split(".")[0]}.`).replace(/\.$/, "") })}
+      >
         <Button onClick={onAgain}>Try again</Button>
-      </ResultFrame>
-    );
-  if (result.outcome === "awaiting_funds")
-    return (
-      <ResultFrame icon={Clock} tone="warning" title={`${result.planName} is waiting for funds`} text="The package waits as Awaiting funds and starts when your wallet covers the hold. Packages are funded oldest first.">
-        <Button asChild>
-          <Link href="/esim/wallet">Request top-up</Link>
-        </Button>
-        <Button asChild variant="secondary">
-          <Link href={`/esim/esims/${result.esimId}`}>Open the eSIM</Link>
-        </Button>
       </ResultFrame>
     );
   return (
     <div className={cn("grid gap-6 lg:grid-cols-[minmax(0,440px)_1fr] lg:items-start", reveal)}>
       <div className="mx-auto w-full max-w-[440px] lg:sticky lg:top-6 lg:pt-6">
-        <EsimCard iccid={result.iccid} planName={result.planName} lpa={result.lpa} usedBytes={0} limitBytes={result.limitBytes} statusLabel={result.funding === "waiting" ? "Blocked until funded" : "Ready to install"} />
+        <EsimCard iccid={result.iccid} planName={name(result.planName)} lpa={result.lpa} usedBytes={0} limitBytes={result.limitBytes} statusLabel={t("Ready to install")} />
       </div>
       <GlassCard className="flex flex-col gap-5">
         <div className="flex items-center gap-3">
@@ -621,18 +536,10 @@ function SellResultView({ result, addPlan, esimId, onAgain }: { result: SellResu
             <Check className="size-5" strokeWidth={2} />
           </span>
           <div>
-            <h1 className="text-title font-semibold">{addPlan ? "Package assigned" : "eSIM sold"}</h1>
-            <p className="text-body text-fg-2">{result.planName}</p>
+            <h1 className="text-title font-semibold">{t(addPlan ? "Package assigned" : "eSIM sold")}</h1>
+            <p className="text-body text-fg-2">{name(result.planName)}</p>
           </div>
         </div>
-        {result.funding === "waiting" ? (
-          <Notice tone="warning" icon={AlertTriangle}>
-            The eSIM is blocked until your wallet covers the hold. The customer can install it now; data starts once it&apos;s funded.{" "}
-            <Link href="/esim/wallet" className="font-medium text-primary underline-offset-4 hover:underline">
-              Request top-up
-            </Link>
-          </Notice>
-        ) : null}
         <dl className="flex flex-col gap-3">
           {(
             [
@@ -643,10 +550,10 @@ function SellResultView({ result, addPlan, esimId, onAgain }: { result: SellResu
             ] as const
           ).map(([l, v]) => (
             <div key={l}>
-              <dt className="text-small text-fg-3">{l}</dt>
+              <dt className="text-small text-fg-3">{t(l)}</dt>
               <dd className="flex items-center gap-1 font-mono text-small">
                 <span className="break-all">{v}</span>
-                <CopyButton value={v} label={`Copy ${l}`} />
+                <CopyButton value={v} label={t("Copy {what}", { what: t(l) })} />
               </dd>
             </div>
           ))}
@@ -664,7 +571,7 @@ function SellResultView({ result, addPlan, esimId, onAgain }: { result: SellResu
               a.href = c.toDataURL("image/png");
               a.download = `esim-${result.iccid}.png`;
               a.click();
-              toast.success("QR code downloaded");
+              toast.success(t("QR code downloaded"));
             }}
           >
             <Download strokeWidth={1.5} />
@@ -676,7 +583,7 @@ function SellResultView({ result, addPlan, esimId, onAgain }: { result: SellResu
           </Button>
           <Button asChild>
             <Link href={`/esim/esims/${result.esimId}`}>
-              Open the eSIM
+              {t("Open the eSIM")}
               <ArrowRight strokeWidth={1.5} />
             </Link>
           </Button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -35,6 +36,7 @@ export function ConfirmDialog({
   onConfirm: (input: { reason?: string }) => Promise<void> | void;
 }) {
   const id = useId();
+  const { t, tn } = useI18n();
   const [typed, setTyped] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,12 +57,12 @@ export function ConfirmDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription>{tn(description)}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
           {warning ? (
             <div className="rounded-control border border-[color-mix(in_oklab,var(--danger)_35%,transparent)] bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-4 py-3 text-body text-fg">
-              {warning}
+              {tn(warning)}
             </div>
           ) : null}
           {requireReason ? (
@@ -99,7 +101,7 @@ export function ConfirmDialog({
               }
             }}
           >
-            {confirmLabel}
+            {t(confirmLabel)}
           </Button>
         </DialogFooter>
       </DialogContent>

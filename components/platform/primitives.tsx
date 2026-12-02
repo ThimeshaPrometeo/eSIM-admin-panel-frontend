@@ -1,5 +1,6 @@
 "use client";
 
+import { numberLocale, useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -19,11 +20,12 @@ export function PageHeader({
   description?: string;
   actions?: React.ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-title font-semibold">{title}</h1>
-        {description ? <p className="mt-2 max-w-2xl text-body text-fg-2">{description}</p> : null}
+        <h1 className="text-title font-semibold">{t(title)}</h1>
+        {description ? <p className="mt-2 max-w-2xl text-body text-fg-2">{t(description)}</p> : null}
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
@@ -49,9 +51,10 @@ export function StatBlock({
   size?: "sm" | "lg" | "display";
   loading?: boolean;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <span className="text-small text-fg-2">{label}</span>
+      <span className="text-small text-fg-2">{t(label)}</span>
       {loading ? (
         <Skeleton className={size === "display" ? "h-11 w-32" : "h-9 w-24"} />
       ) : (
@@ -70,10 +73,10 @@ export function StatBlock({
             <span className={cn("inline-flex items-center gap-1 font-medium tabular", delta >= 0 ? "text-accent" : "text-danger")}>
               {delta >= 0 ? <TrendingUp className="size-3.5" strokeWidth={1.5} /> : <TrendingDown className="size-3.5" strokeWidth={1.5} />}
               {delta >= 0 ? "+" : "−"}
-              {Math.abs(delta * 100).toFixed(1)}%
+              {(Math.abs(delta * 100)).toLocaleString(numberLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
             </span>
           ) : null}
-          {hint}
+          {hint ? t(hint) : null}
         </span>
       ) : null}
     </div>
@@ -92,11 +95,12 @@ export function EmptyState({
   description: string;
   action?: React.ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
       <LineIllustration kind={illustration} />
-      <p className="mt-5 text-section font-semibold">{title}</p>
-      <p className="mt-1.5 max-w-sm text-body text-fg-2">{description}</p>
+      <p className="mt-5 text-section font-semibold">{t(title)}</p>
+      <p className="mt-1.5 max-w-sm text-body text-fg-2">{t(description)}</p>
       {action ? <div className="mt-6">{action}</div> : null}
     </div>
   );

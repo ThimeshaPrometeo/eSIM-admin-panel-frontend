@@ -32,7 +32,7 @@ export function SettingsClient() {
   const { data } = useResource(() => financeApi.getSettings(), ["settings"]);
   return (
     <FitPage>
-      <PageHeader title="Settings" description={admin ? "How prices, holds, alerts and documents work for everyone." : "How prices, holds, alerts and documents work. Only an administrator can change them."} />
+      <PageHeader title="Settings" description={admin ? "How prices, credit, alerts and documents work for everyone." : "How prices, credit, alerts and documents work. Only an administrator can change them."} />
       <FitScroll>{!data ? <Skeleton className="h-96" /> : <SettingsForm initial={data} readOnly={!admin} />}</FitScroll>
     </FitPage>
   );
@@ -74,21 +74,31 @@ function SettingsForm({ initial, readOnly }: { initial: TenantSettings; readOnly
             ]}
           />
         </Section>
-        <Section title="Billing" description="Holds, waiting packages and wallet warnings.">
-          <NumberField label="Cancel unfunded packages after" suffix="days" value={v.waitingPlanCancelDays} onChange={num("waitingPlanCancelDays")} readOnly={readOnly} />
-          <NumberField label="Low wallet warning below" prefix="€" value={v.lowWalletThreshold} onChange={num("lowWalletThreshold")} readOnly={readOnly} />
-          <NumberField label="House wallet warning below" prefix="€" value={v.houseWalletLowThreshold} onChange={num("houseWalletLowThreshold")} readOnly={readOnly} />
+        <Section title="Credit" description="Each wallet is prepaid credit. At the stop threshold all of its eSIMs stop and new sales are blocked until a top-up; the house wallet (direct sales) follows the same rule. Alerts go to the reseller (in the app and by email) and to the admins.">
+          <NumberField label="Stop eSIMs at credit of" prefix="€" value={v.creditStopThreshold} onChange={num("creditStopThreshold")} readOnly={readOnly} />
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField label="Low at" suffix="% of last top-up" value={v.creditLowPercent} onChange={num("creditLowPercent")} readOnly={readOnly} />
+            <NumberField label="Critical at" suffix="% of last top-up" value={v.creditCriticalPercent} onChange={num("creditCriticalPercent")} readOnly={readOnly} />
+          </div>
         </Section>
         <Section title="Stock" description="Free eSIMs in the supplier pool.">
           <NumberField label="Low stock warning below" suffix="eSIMs" value={v.lowStockThreshold} onChange={num("lowStockThreshold")} readOnly={readOnly} />
         </Section>
-        <Section title="Runway on the dashboard" description="How long the Yesim balance and the free eSIMs last at the current pace (average of the last 7 days). Amber below the warning, red below the critical number.">
+        <Section title="Dashboard" description="Runway: how long the Yesim balance and the free eSIMs last at the current pace (average of the last 7 days); amber below the warning, red below the critical number.">
           <div className="grid grid-cols-2 gap-3">
             <NumberField label="Yesim balance: warning below" suffix="days" value={v.supplierRunwayWarnDays} onChange={num("supplierRunwayWarnDays")} readOnly={readOnly} />
             <NumberField label="Critical below" suffix="days" value={v.supplierRunwayCriticalDays} onChange={num("supplierRunwayCriticalDays")} readOnly={readOnly} />
             <NumberField label="Free eSIMs: warning below" suffix="days" value={v.stockRunwayWarnDays} onChange={num("stockRunwayWarnDays")} readOnly={readOnly} />
             <NumberField label="Critical below" suffix="days" value={v.stockRunwayCriticalDays} onChange={num("stockRunwayCriticalDays")} readOnly={readOnly} />
           </div>
+          <NumberField
+            label="Unusual usage above"
+            suffix="× median"
+            value={v.unusualUsageMultiple}
+            onChange={num("unusualUsageMultiple")}
+            readOnly={readOnly}
+            hint="Top eSIMs marks an eSIM “Unusual” when it used more than this many times the median of eSIMs on the same template in the period (1.5 to 20)."
+          />
         </Section>
         <Section title="Company" description="Fixed for this workspace.">
           <ReadOnly label="Currency" value="EUR" />
@@ -137,14 +147,15 @@ function pick(s: Editable | TenantSettings): Editable {
     defaultMarkupPercent: s.defaultMarkupPercent,
     retailMarkupPercent: s.retailMarkupPercent,
     spreadWarningRatio: s.spreadWarningRatio,
-    waitingPlanCancelDays: s.waitingPlanCancelDays,
-    houseWalletLowThreshold: s.houseWalletLowThreshold,
-    lowWalletThreshold: s.lowWalletThreshold,
+    creditStopThreshold: s.creditStopThreshold,
+    creditLowPercent: s.creditLowPercent,
+    creditCriticalPercent: s.creditCriticalPercent,
     lowStockThreshold: s.lowStockThreshold,
     supplierRunwayWarnDays: s.supplierRunwayWarnDays,
     supplierRunwayCriticalDays: s.supplierRunwayCriticalDays,
     stockRunwayWarnDays: s.stockRunwayWarnDays,
     stockRunwayCriticalDays: s.stockRunwayCriticalDays,
+    unusualUsageMultiple: s.unusualUsageMultiple,
     watermark: { ...s.watermark },
     taxWording: s.taxWording,
     priceListUpdateMethod: s.priceListUpdateMethod,

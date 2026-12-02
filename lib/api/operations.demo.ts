@@ -7,6 +7,8 @@
 import { SPONSOR_IDS } from "@/lib/platform/sponsors";
 import { ApiError } from "./errors";
 import { NETWORK_BY_ID } from "@/lib/demo/catalogue";
+import { esimView } from "@/lib/demo/derive";
+import { currentPackage } from "@/lib/platform/esim-rules";
 import type { DAlert, DAlertRule, DState } from "@/lib/demo/model";
 import { forEachPackageDay, round2 } from "@/lib/demo/rating";
 import { read, write } from "@/lib/demo/run";
@@ -105,12 +107,12 @@ function daily(now: number, hhmm: string) {
 function supplierJobs(s: DState): SupplierJob[] {
   const now = Date.now();
   const meter = every(now, 15);
-  const funding = every(now, 5);
+  const credit = every(now, 5);
   const reconcile = every(now, 10);
   const nightly = daily(now, "02:00");
   const catalogue = daily(now, "03:00");
   const metered = s.packages.filter((p) => p.state === "active").length;
-  const waiting = s.holds.filter((h) => h.status === "waiting").length;
+  const stopped = s.wallets.filter((w) => w.stoppedAt || w.outstanding > 0);
   const checking = s.orders.filter((o) => o.status === "needs_check").length;
   const late = Object.entries(s.lateDays).filter(([, days]) => days.length > 0);
   const v = s.priceVersions[s.priceVersions.length - 1]!;
@@ -163,14 +165,16 @@ function supplierJobs(s: DState): SupplierJob[] {
       manual: false,
     },
     {
-      id: "funding_queue",
-      label: "Funding queue",
+      id: "credit_control",
+      label: "Credit control",
       schedule: "Every 5 minutes",
-      lastRunAt: funding.last,
-      nextRunAt: funding.next,
+      lastRunAt: credit.last,
+      nextRunAt: credit.next,
       durationMs: 900,
-      result: "ok",
-      message: waiting ? `${waiting} package${waiting === 1 ? "" : "s"} still waiting for funds.` : "No packages waiting for funds.",
+      result: stopped.length ? "warning" : "ok",
+      message: stopped.length
+        ? `${stopped.length} wallet${stopped.length === 1 ? "" : "s"} stopped: no credit (${stopped.map((w) => resellerName(s, w.resellerId) ?? "house wallet").join(", ")}); their eSIMs stay stopped until a top-up.`
+        : "Every wallet has credit; no eSIMs stopped.",
       manual: false,
     },
     {
@@ -223,8 +227,10 @@ export const demoOperations = {
       let estimatedCharge = 0;
       forEachPackageDay(
         s,
-        (p, date, lines, charge) => {
+        (p, date, lines, charge, owner) => {
           const e = s.esims.find((x) => x.id === p.esimId)!;
+          // a transferred eSIM: past usage stays a row of its previous owner
+          const key = `${e.id}:${owner ?? "direct"}`;
           plans.set(p.planId, s.plans.find((x) => x.id === p.planId)?.name ?? p.name);
           for (const l of lines) {
             const n = NETWORK_BY_ID.get(l.networkId);
@@ -236,8 +242,8 @@ export const demoOperations = {
           // a whole day's charge is rounded once; with a country or network filter, the lines that match
           const amount = f.iso2 || f.networkId ? round2(ls.reduce((a, l) => a + l.amount, 0)) : charge;
           const row =
-            rows.get(e.id) ??
-            ({ esimId: e.id, iccid: e.iccid, customerName: s.customers.find((x) => x.id === e.customerId)?.name ?? null, resellerName: resellerName(s, e.resellerId), plans: [], countries: [], topNetwork: null, bytes: 0, charge: 0, yesimCost: c.tenant ? 0 : null, estimated: false, countryMb: new Map(), netMb: new Map(), planSet: new Set() } as UsageReportRow & { countryMb: Map<string, number>; netMb: Map<string, number>; planSet: Set<string> });
+            rows.get(key) ??
+            ({ esimId: e.id, iccid: e.iccid, customerName: s.customers.find((x) => x.id === e.customerId)?.name ?? null, resellerName: resellerName(s, owner), plans: [], countries: [], topNetwork: null, bytes: 0, charge: 0, yesimCost: c.tenant ? 0 : null, estimated: false, countryMb: new Map(), netMb: new Map(), planSet: new Set() } as UsageReportRow & { countryMb: Map<string, number>; netMb: Map<string, number>; planSet: Set<string> });
           row.planSet.add(p.name);
           row.charge = round2(row.charge + amount);
           for (const l of ls) {
@@ -255,7 +261,7 @@ export const demoOperations = {
             }
           }
           if (ls[0]!.estimated) estimatedCharge += amount;
-          rows.set(e.id, row);
+          rows.set(key, row);
         },
         { packages: (_p, owner) => (resellerFilter === undefined ? true : resellerFilter === "direct" ? owner === null : owner === resellerFilter), from: period.from, to: period.to },
       );
@@ -394,9 +400,9 @@ export const demoOperations = {
         esims: c.s.esims
           .filter((e) => e.customerId === x.id)
           .map((e) => {
-            const live = c.s.packages.filter((p) => p.esimId === e.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-            const current = live.find((p) => p.state === "active") ?? live.find((p) => p.state === "pending_activation") ?? live[0];
-            return { id: e.id, iccid: e.iccid, status: e.status, suspendedBy: e.suspendedBy, planName: current?.name ?? null, lastActivityAt: e.lastActivityAt };
+            // the same "current package" rule as the eSIM list (usage order)
+            const current = currentPackage(esimView(c.s, e).plans);
+            return { id: e.id, iccid: e.iccid, label: e.label ?? null, status: e.status, suspendedBy: e.suspendedBy, planName: current?.name ?? null, lastActivityAt: e.lastActivityAt };
           }),
       };
     }),

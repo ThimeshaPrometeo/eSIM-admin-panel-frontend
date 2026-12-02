@@ -9,7 +9,8 @@ import type { SponsorId } from "./sponsors";
 import type { Recurring, TemplateReach, TemplateStatus, Throttling } from "./template-form";
 import type { PriceStats, ZoneNetworkRow } from "./zone-builder";
 import type { Grants, Level } from "./permission-matrix";
-import type { EsimStatus, HoldStatus, InstallStatus, OrderStatus, PlanState, SuspendedBy, TopupStatus } from "./status";
+import type { CreditStatus, EsimStatus, InstallStatus, OrderStatus, PlanState, SuspendedBy, TopupStatus } from "./status";
+import type { TopEsimStatus } from "./top-esims";
 
 export type { Grants, Level };
 export type Money = string;
@@ -66,15 +67,28 @@ export type Me = {
 
 export type Page<T> = { data: T[]; page: number; pageSize: number; total: number };
 
-export type WalletSummary = {
-  walletId: string;
-  balance: Money;
-  reserved: Money;
-  available: Money;
+/**
+ * A wallet's prepaid credit (spec 2.1). Whatever is paid in becomes credit;
+ * every eSIM of the wallet uses data from it. At or below the stop threshold
+ * all of them stop until a top-up brings the credit back above it.
+ */
+export type CreditInfo = {
+  credit: Money;
+  /** Usage reported after the stop; taken first from the next top-up. */
   outstanding: Money;
-  waitingPlans: number;
-  waitingAmount: Money;
+  creditStatus: CreditStatus;
+  /** Average daily usage charge over the last 7 days. */
+  avgDailySpend: Money;
+  /** "About N days left at current usage"; null when there was no usage in the last 7 days. */
+  daysLeft: number | null;
+  lastTopup: { amount: Money; at: string } | null;
+  /** When the wallet's eSIMs were stopped (null = running). */
+  stoppedAt: string | null;
+  /** Low and Critical are shares of the last top-up; Stop is the setting. */
+  thresholds: { low: Money; critical: Money; stop: Money };
 };
+
+export type WalletSummary = { walletId: string } & CreditInfo;
 
 export type Reseller = {
   id: string;
@@ -180,17 +194,13 @@ export type Plan = {
   status: TemplateStatus;
   /** Resellers allowed to assign it; null = all. */
   allowedResellerIds: string[] | null;
-  /** Admin-set hold, or null for the calculated default. */
-  holdOverride: Money | null;
-  /** Hold the default reseller would pay (at the default markup). */
-  defaultHold: Money;
   countryCount: number;
   networkCount: number;
   /** Supplier cost per MB across the zone (admin/staff). */
   costPerMb: PriceRange | null;
   spreadRatio: number | null;
   soldCount: number;
-  /** Packages running or about to (active, awaiting funds, renewing). */
+  /** Packages running or about to (active, not started, renewing). */
   activePackages: number;
   /** Packages ever assigned from it (a template with packages can't go back to Draft). */
   packagesEver: number;
@@ -221,8 +231,13 @@ export type CatalogueItem = {
   perGb: PriceRange;
   /** Plan total at the cheapest, typical and dearest network. */
   total: { min: Money; typical: Money; max: Money };
-  hold: Money;
   sellingPrice: Money | null;
+  /**
+   * One package's expected cost at the viewer's prices: data × the typical
+   * (median) price per GB in `iso2` (the chosen destination) or across the
+   * zone (null), with the per-GB range. Null when nothing there is priced.
+   */
+  expected: { iso2: string | null; perGb: PriceRange; cost: Money } | null;
 };
 
 export type PlanPricingPreview = {
@@ -231,17 +246,14 @@ export type PlanPricingPreview = {
   countryCount: number;
   /** Price per MB for direct sales (retail markup). */
   retail: PriceRange | null;
-  /** Each reseller's price per MB (their markup and reseller-wide discount) and hold. */
-  resellers: { resellerId: string; name: string; status: "active" | "suspended"; perMb: PriceRange | null; hold: Money | null }[];
+  /** Each reseller's price per MB (their markup and reseller-wide discount). */
+  resellers: { resellerId: string; name: string; status: "active" | "suspended"; perMb: PriceRange | null }[];
   networks: (PricedNetwork & { costPerMb: number | null })[];
   unpriced: number;
   costPerMb: PriceRange | null;
   spreadRatio: number | null;
   spreadWarning: boolean;
   spreadThreshold: number;
-  /** Hold at the default markup, and the range across current resellers. */
-  defaultHold: Money | null;
-  holdRange: { min: Money; max: Money } | null;
 };
 
 export type ResellerPlan = {
@@ -276,13 +288,16 @@ export type EsimPlan = {
   orderId: string;
   planId: string;
   name: string;
+  /** The template's supplier priority (1 = used first; BB-42). */
+  priority: number;
   /** A recurring series: "Month 2 of 6", the next renewal, and whether the viewer may stop or resume it. */
   renewal: {
     id: string;
     index: number;
     total: number | null;
     period: Recurring["period"];
-    status: "running" | "stopped" | "finished";
+    /** "paused" = the owner's credit ran out; it proceeds by itself after a top-up. */
+    status: "running" | "paused" | "stopped" | "finished";
     nextOn: string | null;
     canControl: boolean;
   } | null;
@@ -293,7 +308,6 @@ export type EsimPlan = {
   expiresAt: string | null;
   usedBytes: number;
   limitBytes: number;
-  hold: { id: string; amount: Money; used: Money; status: HoldStatus };
   charges: { estimated: Money; final: Money };
   createdAt: string;
 };
@@ -310,12 +324,30 @@ export type Esim = {
   resellerName: string | null;
   customerId: string | null;
   customerName: string | null;
+  /** Our own name for the eSIM, e.g. "Italy trip" (optional). */
+  label: string | null;
   plans: EsimPlan[];
   usedBytes: number;
   limitBytes: number;
   expiresAt: string | null;
   lastActivityAt: string | null;
+  /** Where the phone was last on: country and network only, never coordinates. */
+  lastSeen: EsimLastSeen | null;
   createdAt: string;
+};
+
+export type EsimLastSeen = { iso2: string; country: string; operator: string; at: string };
+
+/** Who changed a support setting, when and why. */
+export type SupportChange = { at: string; by: string | null; reason: string };
+
+/** Support tools state (admin and staff only). `speedLimitKbps` null = unlimited. */
+export type EsimSupport = {
+  speedLimitKbps: number | null;
+  speedChange: SupportChange | null;
+  dataEnabled: boolean;
+  dataChange: SupportChange | null;
+  lastSms: { at: string; by: string | null; sender: string; text: string } | null;
 };
 
 export type EsimDetail = Esim & {
@@ -323,6 +355,22 @@ export type EsimDetail = Esim & {
   smdpAddress: string;
   lpa: string;
   customerEmail: string | null;
+  /** The supplier's SIM name and subscriber ID (details section only). */
+  simName: string;
+  subscriberId: string;
+  /** The phone's eSIM chip ID (from the install notification) and the last device IMEI, last 4 digits only; null = not known yet. */
+  device: { eidLast4: string | null; imeiLast4: string | null };
+  /** Last time this eSIM was re-read from the supplier. */
+  refreshedAt: string | null;
+  /** Admin and staff only; null for everyone else. */
+  support: EsimSupport | null;
+};
+
+/** The outcome of a bulk action, per eSIM. */
+export type BulkResult = {
+  done: { id: string; name: string; note?: string }[];
+  skipped: { id: string; name: string; reason: string }[];
+  failed: { id: string; name: string; reason: string }[];
 };
 
 export type EsimCredentials = { pin1: string; puk1: string; pin2: string; puk2: string };
@@ -350,8 +398,8 @@ export type Order = {
   resellerName: string | null;
   userName: string;
   status: OrderStatus;
-  funding: "active" | "waiting" | null;
-  holdAmount: Money;
+  /** Expected cost of the package when it was sold: its data at the typical price (actual usage is charged per MB). */
+  expectedCost: Money;
   failureReason: string | null;
   createdAt: string;
 };
@@ -376,11 +424,9 @@ export type SellResult =
       activationCode: string;
       smdpAddress: string;
       lpa: string;
-      funding: "active" | "waiting";
       planName: string;
       limitBytes: number;
     }
-  | { outcome: "awaiting_funds"; orderId: string; esimId: string; planName: string }
   | { outcome: "needs_check"; orderId: string }
   | { outcome: "failed"; orderId: string; reason: string };
 
@@ -390,31 +436,31 @@ export type Wallet = {
   resellerId: string | null;
   name: string;
   status: "active" | "suspended";
-  balance: Money;
-  reserved: Money;
-  available: Money;
-  outstanding: Money;
-  waitingPlans: number;
-  waitingAmount: Money;
-  lowBalance: boolean;
-};
+} & CreditInfo;
 
-export type WalletHold = {
-  id: string;
+/** One row of Reseller management › Credit alerts. */
+export type CreditAlertRow = {
+  resellerId: string;
+  name: string;
+  resellerStatus: "active" | "suspended";
   walletId: string;
-  esimId: string;
-  iccid: string;
-  orderId: string;
-  planName: string;
-  amount: Money;
-  used: Money;
-  status: HoldStatus;
-  /** Position in the funding queue (waiting holds only, 1 = next). */
-  queuePosition: number | null;
-  createdAt: string;
+  credit: Money;
+  outstanding: Money;
+  creditStatus: CreditStatus;
+  daysLeft: number | null;
+  avgDailySpend: Money;
+  lastTopup: { amount: Money; at: string } | null;
+  stoppedAt: string | null;
+  /** eSIMs with a running package (stopped when the credit is). */
+  liveEsims: number;
+  pendingTopup: { id: string; amount: Money; createdAt: string } | null;
 };
 
-export type LedgerType = "topup" | "usage_charge" | "usage_reprice" | "hold" | "hold_release" | "adjustment" | "outstanding_recovery" | "deposit";
+/**
+ * `usage_charge`: one eSIM's usage on one day, taken from the credit.
+ * `usage_outstanding`: usage reported after the stop, recorded as outstanding (credit unchanged).
+ */
+export type LedgerType = "topup" | "usage_charge" | "usage_reprice" | "usage_outstanding" | "adjustment" | "outstanding_recovery" | "deposit";
 
 export type LedgerEntry = {
   id: string;
@@ -422,9 +468,13 @@ export type LedgerEntry = {
   walletName: string;
   resellerId: string | null;
   type: LedgerType;
-  /** Signed: credits positive, debits negative. Holds show the reserved amount (balance unchanged). */
+  /** Signed: credits positive, debits negative. Outstanding usage shows its amount (credit unchanged). */
   amount: Money;
+  /** Credit after the row. */
   balanceAfter: Money;
+  /** Usage rows: the eSIM it was used on. */
+  esimId: string | null;
+  esimName: string | null;
   reference: string;
   description: string;
   /** Usage charges only: true until the nightly report makes them final. */
@@ -447,8 +497,8 @@ export type TopupRequest = {
   decidedBy: string | null;
   decisionNote: string | null;
   receiptNumber: string | null;
-  /** Filled after approval: outstanding recovered and plans unblocked. */
-  effect: { outstandingPaid: Money; plansFunded: number } | null;
+  /** Filled after approval: outstanding recovered, and whether the stopped eSIMs resumed. */
+  effect: { outstandingPaid: Money; resumed: boolean } | null;
 };
 
 export type Assistant = {
@@ -482,7 +532,7 @@ export type DashboardData = {
     totalEsims: number;
     activeEsims: number;
     dataUsedBytes: number;
-    available: Money | null;
+    credit: Money | null;
     revenue: Money | null;
     previous: { activeEsims: number; dataUsedBytes: number; revenue: Money | null };
   };
@@ -520,7 +570,7 @@ export type Trend = { value: number; previous: number | null };
 export type RunwayLevel = "ok" | "warning" | "critical";
 
 export type AttentionItem = {
-  key: "topups" | "plans_waiting" | "orders_checking" | "low_stock" | "low_runway" | "unpriced_usage" | "late_reports" | "low_balance" | "outstanding";
+  key: "topups" | "credit_low" | "credit_stopped" | "orders_checking" | "low_stock" | "low_runway" | "unpriced_usage" | "late_reports" | "outstanding";
   label: string;
   count: number;
   /** The filtered page that lists them. */
@@ -560,8 +610,9 @@ export type TenantOverview = {
   attention: AttentionItem[];
   countries: { iso2: string; name: string; revenue: number; cost: number; profit: number; bytes: number; marginPercent: number }[];
   networks: { id: string; operator: string; iso2: string; country: string; revenue: number; cost: number; profit: number; bytes: number }[];
-  resellers: { id: string; name: string; revenue: number; profit: number; marginPercent: number; trend: number | null; available: number | null; outstanding: number | null }[];
+  resellers: { id: string; name: string; revenue: number; profit: number; marginPercent: number; trend: number | null; credit: number | null; outstanding: number | null }[];
   plans: { id: string; name: string; sold: number; active: number; revenue: number; profit: number; avgBytesPerEsim: number }[];
+  topEsims: TopEsims<TenantTopEsim>;
   options: OverviewOptions;
   /** The most recent sales and eSIM activity in scope, newest first. */
   live: LiveEvent[];
@@ -581,7 +632,7 @@ export type ResellerOverview = {
     /** The part of spend still estimated. */
     estimatedSpend: number;
     customers: number;
-    wallet: { available: number; outstanding: number; avgDailySpend: number; runwayDays: number | null; level: RunwayLevel; lowThreshold: number };
+    wallet: { credit: number; outstanding: number; avgDailySpend: number; runwayDays: number | null; level: RunwayLevel; creditStatus: CreditStatus; stoppedAt: string | null };
   };
   series: (OverviewBucket & { spend: number; previousSpend: number | null })[];
   attention: AttentionItem[];
@@ -589,6 +640,7 @@ export type ResellerOverview = {
   networks: { id: string; operator: string; iso2: string; country: string; spend: number; bytes: number }[];
   plans: { id: string; name: string; sold: number; active: number; spend: number; avgBytesPerEsim: number }[];
   customers: { id: string; name: string; esims: number; spend: number; bytes: number }[];
+  topEsims: TopEsims<ResellerTopEsim>;
   options: OverviewOptions;
   /** The most recent sales and eSIM activity in scope, newest first. */
   live: LiveEvent[];
@@ -599,6 +651,39 @@ export type ResellerOverview = {
 };
 
 export type Overview = TenantOverview | ResellerOverview;
+
+/** One row of the dashboard's "Top eSIMs" (period and filters applied). */
+export type TopEsimBase = {
+  esimId: string;
+  /** "Customer · label", the customer or label alone, else "eSIM ••• 1234". */
+  name: string;
+  /** Last 4 ICCID digits for the second line; null when the name already shows them. */
+  iccidLast4: string | null;
+  /** The template that carried most of its data in the period. */
+  planId: string;
+  templateName: string;
+  lastSeen: EsimLastSeen | null;
+  /** Data used in the period. */
+  bytes: number;
+  /** Part of its charges is still estimated (provisional prices until the nightly report). */
+  estimated: boolean;
+  status: TopEsimStatus;
+  /** More than the Settings multiple × the median of eSIMs on the same template in the period. */
+  unusual: { times: number; medianBytes: number; peers: number; templateName: string } | null;
+};
+/** Admin/staff: reseller, Yesim cost; revenue and profit with profit_reports (else null, and cost 0). */
+export type TenantTopEsim = TopEsimBase & { resellerName: string; cost: number; revenue: number | null; profit: number | null };
+/** Resellers and assistants: their own eSIMs and what their wallet paid. Never Yesim cost or profit. */
+export type ResellerTopEsim = TopEsimBase & { spend: number };
+
+export type TopEsims<R extends TopEsimBase> = {
+  /** Top 10 by data used. */
+  byData: R[];
+  /** Top 10 by money (admin/staff: Yesim cost, empty without profit_reports; resellers: their spend). */
+  byMoney: R[];
+  /** The "Unusual" multiple in force (Settings). */
+  unusualMultiple: number;
+};
 
 export type CoverageCountry = {
   iso2: string;
@@ -704,7 +789,7 @@ export type TemplatePackage = {
   esimId: string;
   iccid: string;
   resellerName: string | null;
-  state: "active" | "awaiting_funds" | "renewing" | "ended";
+  state: "active" | "stopped" | "renewing" | "ended";
   /** "Month 2 of 6" for a recurring series. */
   renewalLabel: string | null;
   startedAt: string | null;
@@ -718,9 +803,8 @@ export type PlanDetail = Plan & {
   /** "tenant": admin/staff (supplier cost, IDs, settings). "reseller": the viewer's own prices only. */
   viewer: "tenant" | "reseller";
   networks: ZoneNetworkPrice[];
-  /** Recurring: series counts (live), and the hold each renewal takes (at the default markup, or the viewer's). */
-  series: { active: number; ended: number; waitingForFunds: number; runningSeries: number; resellers: number } | null;
-  holdPerPackage: Money;
+  /** Recurring: series counts (live); `paused` = renewals paused because the owner's credit ran out. */
+  series: { active: number; ended: number; paused: number; runningSeries: number; resellers: number } | null;
   /**
    * Admin/staff: one eSIM over the full commitment (until stopped: 12 packages),
    * all data used at the typical network, default markup. An estimate.
@@ -730,7 +814,7 @@ export type PlanDetail = Plan & {
   unpriced: number;
   /** Price per MB for direct sales, and for each reseller (with whether they may assign it). */
   retail: PriceRange | null;
-  resellerPrices: { resellerId: string; name: string; status: "active" | "suspended"; allowed: boolean; perMb: PriceRange | null; hold: Money }[];
+  resellerPrices: { resellerId: string; name: string; status: "active" | "suspended"; allowed: boolean; perMb: PriceRange | null }[];
   packages: {
     counts: Record<TemplatePackage["state"], number>;
     /** The newest packages per state (up to 100 each). */
@@ -758,8 +842,6 @@ export type ZonePageNetwork = ZoneNetworkRow & { pricePerMb: number | null };
 
 export type ZoneDetail = ZoneRow & {
   networks: ZonePageNetwork[];
-  /** The network that sets the default hold (the most expensive priced one). */
-  holdSetter: { id: string; operator: string; country: string; costPerMb: number } | null;
   spreadWarning: boolean;
   spreadThreshold: number;
   defaultMarkupPercent: number;
@@ -771,10 +853,10 @@ export type ZoneBuilderData = { sponsor: SponsorId; networks: ZoneNetworkRow[]; 
 
 export type ZoneBuildInput = { name: string; sponsor: SponsorId; networkIds: string[]; fromZoneId: string | null };
 
-/** "Move templates to this zone": each template's price range and hold, before and after. */
+/** "Move templates to this zone": each template's price range, before and after. */
 export type ZoneMovePreview = {
   toZone: { id: string; name: string };
-  templates: { id: string; name: string; status: TemplateStatus; fromZone: string; before: { perGb: PriceRange | null; hold: Money }; after: { perGb: PriceRange | null; hold: Money }; activePackages: number }[];
+  templates: { id: string; name: string; status: TemplateStatus; fromZone: string; before: { perGb: PriceRange | null }; after: { perGb: PriceRange | null }; activePackages: number }[];
 };
 
 /** "Sync from OCS": what came back. */
@@ -835,6 +917,8 @@ export type ChargeLine = {
   revenue: number | null;
   profit: number | null;
   estimated: boolean;
+  /** How an estimated line was priced until the nightly report: the eSIM's last known network, or the zone's median price. */
+  provisional: "last_network" | "zone_median" | null;
   version: number;
 };
 
@@ -919,9 +1003,8 @@ export type InvoiceSummary = {
 export type InvoiceDetail = InvoiceSummary & {
   usage: { date: string; planName: string; mb: number; amount: number; estimated: boolean }[];
   topups: { date: string; reference: string; amount: number }[];
-  releases: { date: string; planName: string; amount: number }[];
-  /** Statements: opening + top-ups − usage + other = closing (EUR). */
-  totals: { opening: number; usage: number; topups: number; other: number; closing: number; releases: number };
+  /** Statements: opening + top-ups − usage + outstanding + other = closing credit (EUR); `outstanding` = usage after a stop, not taken from the credit. */
+  totals: { opening: number; usage: number; topups: number; other: number; closing: number; outstanding: number };
   taxWording: string;
   /** Watermark this document type's PDFs (Settings). */
   watermark: boolean;
@@ -934,9 +1017,11 @@ export type TenantSettings = {
   defaultMarkupPercent: number;
   retailMarkupPercent: number;
   spreadWarningRatio: number;
-  waitingPlanCancelDays: number;
-  houseWalletLowThreshold: number;
-  lowWalletThreshold: number;
+  /** Credit at or below this stops every eSIM of the wallet and blocks sales (€, default 0). */
+  creditStopThreshold: number;
+  /** Credit alerts: Low / Critical at this % of the wallet's last top-up. */
+  creditLowPercent: number;
+  creditCriticalPercent: number;
   lowStockThreshold: number;
   /** Days of Yesim balance left at current spend: amber below the warning, red below the critical. */
   supplierRunwayWarnDays: number;
@@ -944,6 +1029,8 @@ export type TenantSettings = {
   /** Days of free eSIMs left at current sales: amber below the warning, red below the critical. */
   stockRunwayWarnDays: number;
   stockRunwayCriticalDays: number;
+  /** Dashboard "Unusual" badge: an eSIM using more than this many times the median of eSIMs on the same template. */
+  unusualUsageMultiple: number;
   watermark: Record<"statement" | "receipt" | "invoice" | "usage_report" | "price_list", boolean>;
   taxWording: string;
   /** How the supplier price list reaches us: the API sync, or a CSV exported from the supplier portal. */
@@ -958,8 +1045,9 @@ export type TenantSettings = {
 export type AlertType =
   | "usage_threshold"
   | "low_stock"
-  | "low_wallet"
-  | "house_wallet_low"
+  | "credit_low"
+  | "credit_critical"
+  | "credit_stopped"
   | "order_needs_check"
   | "unpriced_network_usage"
   | "usage_rating_late"
@@ -1037,7 +1125,7 @@ export type Inventory = {
   sold30d: number;
 };
 
-export type SupplierJobId = "catalogue_sync" | "price_list_sync" | "usage_meter" | "nightly_reprice" | "funding_queue" | "order_reconcile";
+export type SupplierJobId = "catalogue_sync" | "price_list_sync" | "usage_meter" | "nightly_reprice" | "credit_control" | "order_reconcile";
 
 export type SupplierJob = {
   id: SupplierJobId;
@@ -1068,7 +1156,7 @@ export type SupplierStatus = {
 };
 
 export type CustomerDetail = Customer & {
-  esims: { id: string; iccid: string; status: import("./status").EsimStatus; suspendedBy: import("./status").SuspendedBy | null; planName: string | null; lastActivityAt: string | null }[];
+  esims: { id: string; iccid: string; label: string | null; status: import("./status").EsimStatus; suspendedBy: import("./status").SuspendedBy | null; planName: string | null; lastActivityAt: string | null }[];
 };
 
 // ---------------------------------------------------------------- accounts (spec 8.24, 8.25, 8.28, 8.30)

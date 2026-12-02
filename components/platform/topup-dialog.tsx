@@ -7,13 +7,15 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
 import { useAction } from "@/hooks/use-action";
 import { walletsApi } from "@/lib/api/wallets";
+import { useI18n } from "@/lib/i18n";
 import { formatMoney, toNumber } from "@/lib/platform/money";
 import type { Wallet } from "@/lib/platform/types";
 
 /** Request a top-up (spec 8.19): amount, bank transfer reference, note. */
 export function TopupRequestForm({ wallet, onDone }: { wallet: Wallet; onDone: () => void }) {
   const id = useId();
-  const need = toNumber(wallet.outstanding) + toNumber(wallet.waitingAmount);
+  const { t } = useI18n();
+  const need = toNumber(wallet.outstanding);
   const [amount, setAmount] = useState(need > 0 ? String(Math.ceil(need / 10) * 10) : "");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -23,12 +25,12 @@ export function TopupRequestForm({ wallet, onDone }: { wallet: Wallet; onDone: (
     <>
       <DialogHeader>
         <DialogTitle>Request top-up</DialogTitle>
-        <DialogDescription>Transfer the amount to the company&apos;s bank account, then send the reference here. An administrator approves it and the money is added to your wallet.</DialogDescription>
+        <DialogDescription>Transfer the amount to the company&apos;s bank account, then send the reference here. An administrator approves it and the money is added to your credit. If your eSIMs were stopped, they resume once the credit is above the stop threshold.</DialogDescription>
       </DialogHeader>
       {need > 0 ? (
         <p className="mb-4 rounded-control border border-border bg-surface-2/60 px-3 py-2 text-small text-fg-2">
-          {toNumber(wallet.outstanding) > 0 ? `${formatMoney(wallet.outstanding)} outstanding is paid first. ` : ""}
-          {wallet.waitingPlans ? `${formatMoney(wallet.waitingAmount)} starts the ${wallet.waitingPlans} waiting package${wallet.waitingPlans > 1 ? "s" : ""}.` : ""}
+          {toNumber(wallet.outstanding) > 0 ? `${t("{amount} outstanding is paid first.", { amount: formatMoney(wallet.outstanding) })} ` : ""}
+
         </p>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
@@ -51,7 +53,7 @@ export function TopupRequestForm({ wallet, onDone }: { wallet: Wallet; onDone: (
         <Button
           disabled={!(n > 0) || pending}
           onClick={async () => {
-            const r = await run(() => walletsApi.createTopupRequest({ amount: n, paymentReference: reference, note }), { success: "Top-up requested", description: "You'll get a notification when it's approved." });
+            const r = await run(() => walletsApi.createTopupRequest({ amount: n, paymentReference: reference, note }), { success: t("Top-up requested"), description: t("You'll get a notification when it's approved.") });
             if (r.ok) onDone();
           }}
         >

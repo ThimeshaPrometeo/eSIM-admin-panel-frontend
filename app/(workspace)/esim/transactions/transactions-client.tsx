@@ -32,7 +32,7 @@ export function TransactionsClient() {
   const columns = useMemo(() => ledgerColumns({ wallet: isTenant, onExplain: (l) => setExplain({ walletId: l.walletId, date: l.reference.slice(3) }) }), [isTenant]);
   return (
     <FitPage>
-      <PageHeader title="Transactions" description="Every movement of money: top-ups, usage charges, holds and their release, adjustments. Usage stays Estimated until the nightly report." />
+      <PageHeader title="Transactions" description="Every movement of credit: top-ups, usage charges per eSIM per day, usage recorded as outstanding after a stop, adjustments. Usage stays Estimated until the nightly report." />
       <DataTable
         rows={rows}
         loading={loading}

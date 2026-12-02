@@ -21,22 +21,15 @@ import { peopleApi } from "@/lib/api/people";
 import { countryFlag, priceTones } from "@/lib/platform/coverage";
 import { formatPerGb } from "@/lib/platform/money";
 import { formatPlanData } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type ZoomAction = "in" | "out" | "reset";
 type ColourBy = "coverage" | "price";
 
-const regionNames = typeof Intl !== "undefined" && "DisplayNames" in Intl ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
-const regionName = (iso2: string) => {
-  try {
-    return regionNames?.of(iso2) ?? iso2;
-  } catch {
-    return iso2;
-  }
-};
-
 /** Coverage (spec 8.12): interactive globe ↔ filterable country list, networks and prices for the selected country. */
 export function CoverageClient() {
+  const { t, country, name } = useI18n();
   const { can, isTenant } = usePermission();
   const fit = useMediaQuery(FIT_QUERY);
   const tier = useGraphicsTier();
@@ -73,7 +66,7 @@ export function CoverageClient() {
   const byIso = useMemo(() => new Map(list.map((c) => [c.iso2, c])), [list]);
   const prices = useMemo(() => priceTones(list.filter((c) => c.inPlan)), [list]);
   const tones = colourBy === "price" ? prices.tones : null;
-  const priceNoun = isTenant ? (priceForName ? `${priceForName} prices` : "supplier cost") : "your prices";
+  const priceNoun = isTenant ? (priceForName ? t("{name} prices", { name: priceForName }) : t("supplier cost")) : t("your prices");
 
   // a country picked on the globe comes into view in the list
   useEffect(() => {
@@ -81,7 +74,7 @@ export function CoverageClient() {
     document.querySelector(`[data-country="${selected}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [selected]);
 
-  const nameOf = (iso2: string) => byIso.get(iso2)?.name ?? regionName(iso2);
+  const nameOf = (iso2: string) => country(iso2, byIso.get(iso2)?.name);
   const selectedRow = selected ? byIso.get(selected) : undefined;
   const selectedLabel = selected ? (
     <>
@@ -89,7 +82,7 @@ export function CoverageClient() {
         {countryFlag(selected)}
       </span>
       {nameOf(selected)}
-      <span className="text-fg-2"> · {selectedRow && !selectedRow.inPlan ? "not in any template" : selectedRow?.fromPerMb != null ? `from ${formatPerGb(selectedRow.fromPerMb)}/GB` : selectedRow ? "no price" : "not covered"}</span>
+      <span className="text-fg-2"> · {selectedRow && !selectedRow.inPlan ? t("not in any template") : selectedRow?.fromPerMb != null ? t("from {price}/GB", { price: formatPerGb(selectedRow.fromPerMb) }) : selectedRow ? t("no price") : t("not covered")}</span>
     </>
   ) : null;
   const hoverRow = hover ? byIso.get(hover) : undefined;
@@ -111,9 +104,9 @@ export function CoverageClient() {
       <div className={cn("grid gap-2", isTenant ? "grid-cols-2" : "grid-cols-1")}>
         <FilterSelect label="Network type" value={tech} onChange={setTech} all="Any network" options={[{ value: "4g", label: "4G" }, { value: "5g", label: "5G" }]} className="sm:w-full" />
         {/* zones are an admin/staff concept: hidden for resellers and assistants */}
-        {isTenant ? <FilterSelect label="Zone" value={zoneId} onChange={setZoneId} all="Any zone" options={(zones.data ?? []).map((z) => ({ value: z.id, label: z.demoZone ? `${z.name} (demo)` : z.name }))} className="sm:w-full" /> : null}
+        {isTenant ? <FilterSelect label="Zone" value={zoneId} onChange={setZoneId} all="Any zone" options={(zones.data ?? []).map((z) => ({ value: z.id, label: z.demoZone ? t("{name} (demo)", { name: z.name }) : z.name }))} className="sm:w-full" /> : null}
       </div>
-      <FilterSelect label="Sponsor" value={sponsor} onChange={setSponsor} all="All sponsors" options={SPONSORS.map((x) => ({ value: x.id, label: x.demoPrices ? `${x.id} (demo prices)` : x.id }))} className="sm:w-full" />
+      <FilterSelect label="Sponsor" value={sponsor} onChange={setSponsor} all="All sponsors" options={SPONSORS.map((x) => ({ value: x.id, label: x.demoPrices ? `${x.id} ${t("(demo prices)")}` : x.id }))} className="sm:w-full" />
       {isTenant ? (
         <FilterSelect
           label="Templates"
@@ -123,7 +116,7 @@ export function CoverageClient() {
           className="sm:w-full"
           options={[
             { value: "in", label: "In a package template" },
-            { value: "out", label: `Not in any template (${unplanned})` },
+            { value: "out", label: t("Not in any template ({n})", { n: unplanned }) },
           ]}
         />
       ) : null}
@@ -134,7 +127,7 @@ export function CoverageClient() {
           onChange={setPriceFor}
           all="Supplier cost"
           className="sm:w-full"
-          options={(resellers.data ?? []).map((r) => ({ value: r.id, label: r.status === "active" ? `${r.name} prices` : `${r.name} prices (suspended)` }))}
+          options={(resellers.data ?? []).map((r) => ({ value: r.id, label: t(r.status === "active" ? "{name} prices" : "{name} prices (suspended)", { name: r.name }) }))}
         />
       ) : null}
       {plans.data ? (
@@ -143,7 +136,7 @@ export function CoverageClient() {
           value={planId}
           onChange={setPlanId}
           all="Any template"
-          options={plans.data.filter((p) => !p.resellerPlanId).map((p) => ({ value: p.planId, label: p.name }))}
+          options={plans.data.filter((p) => !p.resellerPlanId).map((p) => ({ value: p.planId, label: name(p.name) }))}
           className="sm:w-full"
         />
       ) : null}
@@ -151,7 +144,7 @@ export function CoverageClient() {
   );
 
   const countryList = (
-    <div className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Countries">
+    <div className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label={t("Countries")}>
       {countries.loading && !countries.data ? (
         <div className="flex flex-col gap-2 p-1">
           {Array.from({ length: 10 }, (_, i) => (
@@ -178,16 +171,16 @@ export function CoverageClient() {
             <span className="text-[18px] leading-none">{countryFlag(c.iso2)}</span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-body font-medium">{c.name}</span>
+                <span className="truncate text-body font-medium">{country(c.iso2, c.name)}</span>
                 {!c.inPlan ? (
                   <span className="shrink-0 rounded-full border border-[color-mix(in_oklab,var(--warning)_45%,transparent)] px-1.5 text-[10px] font-medium leading-4 text-warning" data-testid="not-in-plan">
-                    Not in any template
+                    {t("Not in any template")}
                   </span>
                 ) : null}
               </span>
               <span className="block text-small text-fg-3">
-                {c.pricedCount} of {c.networkCount} network{c.networkCount > 1 ? "s" : ""}
-                {c.fromPerMb !== null ? ` · from ${formatPerGb(c.fromPerMb)}/GB` : " · no price"}
+                {t(c.networkCount > 1 ? "{n} of {total} networks" : "{n} of {total} network", { n: c.pricedCount, total: c.networkCount })}
+                {c.fromPerMb !== null ? ` · ${t("from {price}/GB", { price: formatPerGb(c.fromPerMb) })}` : ` · ${t("no price")}`}
               </span>
             </span>
             {c.nr ? <span className="rounded-full border border-[color-mix(in_oklab,var(--accent)_40%,transparent)] px-1.5 text-[11px] font-medium text-fg">5G</span> : null}
@@ -198,7 +191,7 @@ export function CoverageClient() {
   );
 
   const panel = selected ? (
-    <CountryPanel detail={detail.data} loading={detail.loading} canSell={can("sell_esim", "manage")} showZones={isTenant} priceLabel={isTenant ? (priceForName ? `${priceForName} price` : "Supplier cost") : "Your price"} onBack={fit ? undefined : () => setSelected(null)} />
+    <CountryPanel detail={detail.data} loading={detail.loading} canSell={can("sell_esim", "manage")} showZones={isTenant} priceLabel={isTenant ? (priceForName ? t("{name} price", { name: priceForName }) : t("Supplier cost")) : t("Your price")} onBack={fit ? undefined : () => setSelected(null)} />
   ) : null;
 
   if (!fit) {
@@ -206,8 +199,8 @@ export function CoverageClient() {
     return (
       <div className="flex flex-col gap-6">
         <header>
-          <h1 className="text-title font-semibold">Coverage</h1>
-          <p className="mt-1 text-body text-fg-2">{inPlanCount} countries in your templates · prices per GB</p>
+          <h1 className="text-title font-semibold">{t("Coverage")}</h1>
+          <p className="mt-1 text-body text-fg-2">{t("{n} countries in your templates · prices per GB", { n: inPlanCount })}</p>
         </header>
         {selected ? (
           panel
@@ -229,9 +222,10 @@ export function CoverageClient() {
     <div className="grid h-[calc(100dvh-104px)] min-h-[560px] grid-cols-[300px_1fr_360px] gap-3">
       <GlassCard className="flex min-h-0 flex-col gap-3 !p-3">
         <div className="px-1 pt-1">
-          <h1 className="text-section font-semibold">Coverage</h1>
+          <h1 className="text-section font-semibold">{t("Coverage")}</h1>
           <p className="text-small text-fg-2">
-            {inPlanCount} countries in templates{unplanned ? ` · ${unplanned} not in any template` : ""} · {priceNoun} per GB
+            {t("{n} countries in templates", { n: inPlanCount })}
+            {unplanned ? ` · ${t("{n} not in any template", { n: unplanned })}` : ""} · {t("{prices} per GB", { prices: priceNoun })}
           </p>
         </div>
         {filters}
@@ -269,10 +263,10 @@ export function CoverageClient() {
                 </p>
                 <p className="text-small text-fg-2 tabular">
                   {hoverRow && !hoverRow.inPlan
-                    ? "Not in any template"
+                    ? t("Not in any template")
                     : hoverRow
-                    ? `${hoverRow.networkCount} network${hoverRow.networkCount === 1 ? "" : "s"} · ${hoverRow.fromPerMb !== null ? `from ${formatPerGb(hoverRow.fromPerMb)}/GB` : "no price"}`
-                    : "Not covered"}
+                      ? `${t(hoverRow.networkCount === 1 ? "{n} network" : "{n} networks", { n: hoverRow.networkCount })} · ${hoverRow.fromPerMb !== null ? t("from {price}/GB", { price: formatPerGb(hoverRow.fromPerMb) }) : t("no price")}`
+                      : t("Not covered")}
                 </p>
               </>
             ) : null}
@@ -285,7 +279,7 @@ export function CoverageClient() {
             <GlobeLegend colourBy={colourBy} min={prices.min} max={prices.max} className="absolute bottom-3 left-3 z-10" />
           </>
         ) : (
-          <p className="pointer-events-none absolute bottom-3 left-4 text-small text-fg-3">Click a country in the list</p>
+          <p className="pointer-events-none absolute bottom-3 left-4 text-small text-fg-3">{t("Click a country in the list")}</p>
         )}
       </GlassCard>
       <div className="min-h-0">{panel}</div>
@@ -295,9 +289,10 @@ export function CoverageClient() {
 
 /** "Colour by: Coverage | Price" on the globe panel. */
 function ColourBySwitch({ value, onChange, className }: { value: ColourBy; onChange: (v: ColourBy) => void; className?: string }) {
+  const { t } = useI18n();
   return (
-    <div className={cn("glass-pop flex items-center gap-1 rounded-full py-0.5 pl-3 pr-0.5 text-small", className)} role="radiogroup" aria-label="Colour by">
-      <span className="mr-1 text-fg-3">Colour by</span>
+    <div className={cn("glass-pop flex items-center gap-1 rounded-full py-0.5 pl-3 pr-0.5 text-small", className)} role="radiogroup" aria-label={t("Colour by")}>
+      <span className="mr-1 text-fg-3">{t("Colour by")}</span>
       {(
         [
           ["coverage", "Coverage"],
@@ -315,7 +310,7 @@ function ColourBySwitch({ value, onChange, className }: { value: ColourBy; onCha
             value === v ? "bg-surface-3 text-fg shadow-[inset_0_1px_0_var(--highlight),0_0_0_1px_var(--border)]" : "text-fg-2 hover:text-fg",
           )}
         >
-          {label}
+          {t(label)}
         </button>
       ))}
     </div>
@@ -324,8 +319,9 @@ function ColourBySwitch({ value, onChange, className }: { value: ColourBy; onCha
 
 /** Zoom in, zoom out and reset the view; scroll, pinch and drag keep working. */
 function ZoomControls({ onZoom, className }: { onZoom: (a: ZoomAction) => void; className?: string }) {
+  const { t } = useI18n();
   return (
-    <div className={cn("glass-pop flex flex-col items-center gap-0.5 rounded-full p-0.5", className)} role="toolbar" aria-label="Globe zoom" aria-orientation="vertical">
+    <div className={cn("glass-pop flex flex-col items-center gap-0.5 rounded-full p-0.5", className)} role="toolbar" aria-label={t("Globe zoom")} aria-orientation="vertical">
       {(
         [
           ["in", "Zoom in", Plus],
@@ -337,8 +333,8 @@ function ZoomControls({ onZoom, className }: { onZoom: (a: ZoomAction) => void; 
           key={action}
           type="button"
           onClick={() => onZoom(action)}
-          aria-label={label}
-          title={label}
+          aria-label={t(label)}
+          title={t(label)}
           className="grid size-8 place-items-center rounded-full text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon className={action === "reset" ? "size-3.5" : "size-4"} strokeWidth={1.75} aria-hidden="true" />
@@ -350,6 +346,7 @@ function ZoomControls({ onZoom, className }: { onZoom: (a: ZoomAction) => void; 
 
 /** Coverage: covered vs not covered. Price: Emerald (cheapest) → Amber (most expensive), lowest price per GB. */
 function GlobeLegend({ colourBy, min, max, className }: { colourBy: ColourBy; min: number | null; max: number | null; className?: string }) {
+  const { t } = useI18n();
   const dot = (colour: string, opacity = 1) => <span aria-hidden="true" className="inline-block size-2 rounded-full" style={{ background: colour, opacity }} />;
   return (
     <div className={cn("glass-pop rounded-control px-3 py-2 text-small", className)} data-legend={colourBy}>
@@ -357,16 +354,16 @@ function GlobeLegend({ colourBy, min, max, className }: { colourBy: ColourBy; mi
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1.5">
             {dot("var(--accent)")}
-            Covered
+            {t("Covered")}
           </span>
           <span className="flex items-center gap-1.5 text-fg-2">
             {dot("var(--text-3)", 0.6)}
-            No coverage
+            {t("No coverage")}
           </span>
         </div>
       ) : (
         <div className="w-44">
-          <p className="mb-1 text-fg-2">Lowest price per GB</p>
+          <p className="mb-1 text-fg-2">{t("Lowest price per GB")}</p>
           <div aria-hidden="true" className="h-1.5 rounded-full" style={{ background: "linear-gradient(90deg, var(--accent), var(--warning))" }} />
           <div className="mt-1 flex justify-between text-fg-3 tabular">
             <span>{min !== null ? formatPerGb(min) : "—"}</span>
@@ -374,7 +371,7 @@ function GlobeLegend({ colourBy, min, max, className }: { colourBy: ColourBy; mi
           </div>
         </div>
       )}
-      <p className="mt-1.5 text-[11px] text-fg-3">Drag to rotate · scroll or pinch to zoom</p>
+      <p className="mt-1.5 text-[11px] text-fg-3">{t("Drag to rotate · scroll or pinch to zoom")}</p>
     </div>
   );
 }
@@ -395,12 +392,13 @@ function CountryPanel({
   canSell: boolean;
   onBack?: () => void;
 }) {
+  const { t, country, name } = useI18n();
   return (
     <GlassCard className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto">
       {onBack ? (
         <Button variant="ghost" size="sm" className="-ml-2 self-start" onClick={onBack}>
           <ArrowLeft strokeWidth={1.5} />
-          All countries
+          {t("All countries")}
         </Button>
       ) : null}
       {!detail ? (
@@ -413,44 +411,44 @@ function CountryPanel({
         <>
           <div className={cn("transition-opacity", loading && "opacity-60")}>
             <p className="text-[32px] leading-none">{countryFlag(detail.iso2)}</p>
-            <h2 className="mt-2 text-title font-semibold">{detail.name}</h2>
+            <h2 className="mt-2 text-title font-semibold">{country(detail.iso2, detail.name)}</h2>
             <p className="text-small text-fg-3">
-              {detail.networks.length} network{detail.networks.length > 1 ? "s" : ""} · {priceLabel} per GB
+              {t(detail.networks.length > 1 ? "{n} networks" : "{n} network", { n: detail.networks.length })} · {t("{prices} per GB", { prices: priceLabel })}
             </p>
           </div>
           {!detail.inPlan ? (
             <p className="rounded-control border border-[color-mix(in_oklab,var(--warning)_40%,transparent)] px-3 py-2 text-small text-fg-2" role="note">
-              Not in any template: this country has priced networks, but no active package template&apos;s zone includes it. Customers can&apos;t use it yet.
+              {t("Not in any template: this country has priced networks, but no active package template's zone includes it. Customers can't use it yet.")}
             </p>
           ) : null}
           <section aria-labelledby="plans-here">
             <h3 id="plans-here" className="mb-2 text-body font-semibold">
-              Package templates that work here
+              {t("Package templates that work here")}
             </h3>
             {detail.plans.length ? (
               <ul className="flex flex-col divide-y divide-border rounded-control border border-border" data-testid="plans-here">
                 {detail.plans.map((p) => (
                   <li key={p.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                     <span className="min-w-0">
-                      <span className="block truncate text-body font-medium">{p.name}</span>
+                      <span className="block truncate text-body font-medium">{name(p.name)}</span>
                       <span className="block text-small text-fg-3">
                         {showZones ? `${p.zoneName} · ` : ""}
-                        {p.sponsor} · {recurringShort(p.recurring) === "-" ? "one package" : recurringShort(p.recurring)}
+                        {p.sponsor} · {recurringShort(p.recurring) === "-" ? t("one package") : recurringShort(p.recurring)}
                       </span>
                     </span>
                     <span className="shrink-0 text-small text-fg-2 tabular">
-                      {formatPlanData(p.dataBytes)} · {p.validityDays} days
+                      {formatPlanData(p.dataBytes)} · {t(p.validityDays === 1 ? "{n} day" : "{n} days", { n: p.validityDays })}
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-body text-fg-3">No package template covers this country yet.</p>
+              <p className="text-body text-fg-3">{t("No package template covers this country yet.")}</p>
             )}
             {detail.plans.length && canSell ? (
               <Button asChild variant="link" className="mt-2 px-0">
                 <Link href={`/esim/sell?country=${detail.iso2}`}>
-                  Sell a package for {detail.name}
+                  {t("Sell a package for {country}", { country: country(detail.iso2, detail.name) })}
                   <ArrowRight strokeWidth={1.5} />
                 </Link>
               </Button>
@@ -458,7 +456,7 @@ function CountryPanel({
           </section>
           <section aria-labelledby="networks-here">
             <h3 id="networks-here" className="mb-2 text-small font-medium text-fg-2">
-              Networks
+              {t("Networks")}
             </h3>
             <ul className="flex flex-col divide-y divide-border rounded-control border border-border">
               {detail.networks.map((n) => (
@@ -473,9 +471,9 @@ function CountryPanel({
                   {n.pricePerMb === null ? (
                     <span
                       className="shrink-0 rounded-full border border-[color-mix(in_oklab,var(--warning)_45%,transparent)] px-2 py-0.5 text-[11px] font-medium text-warning"
-                      title="The supplier has no price for this network. Usage on it goes to the admin review list; it's never charged at €0."
+                      title={t("The supplier has no price for this network. Usage on it goes to the admin review list; it's never charged at €0.")}
                     >
-                      No price
+                      {t("No price")}
                     </span>
                   ) : (
                     <span className="shrink-0 text-body font-medium tabular">{formatPerGb(n.pricePerMb)}</span>
@@ -487,7 +485,7 @@ function CountryPanel({
           {showZones && detail.zones.length ? (
             <section aria-labelledby="zones-here">
               <h3 id="zones-here" className="mb-2 text-small font-medium text-fg-2">
-                Zones
+                {t("Zones")}
               </h3>
               <ul className="flex flex-col gap-1.5" data-testid="zones-here">
                 {detail.zones.map((z) => (
@@ -499,7 +497,8 @@ function CountryPanel({
                       <span className="font-medium text-fg">{z.name}</span>
                       {z.demoZone ? <DemoZoneChip /> : null}
                       <span className="text-fg-3">
-                        · {z.countryCount} countr{z.countryCount === 1 ? "y" : "ies"} · {z.planCount ? `used by ${z.planCount} template${z.planCount === 1 ? "" : "s"}` : "no templates"}
+                        · {t(z.countryCount === 1 ? "{n} country" : "{n} countries", { n: z.countryCount })} ·{" "}
+                        {z.planCount ? t(z.planCount === 1 ? "used by {n} template" : "used by {n} templates", { n: z.planCount }) : t("no templates")}
                       </span>
                       <ArrowRight className="ml-auto size-3.5 text-fg-3" strokeWidth={1.5} aria-hidden="true" />
                     </Link>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import * as React from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -52,7 +53,8 @@ function TabsList({ className, children, ...props }: React.ComponentProps<typeof
   );
 }
 
-function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+function TabsTrigger({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+  const { tn } = useI18n();
   return (
     <TabsPrimitive.Trigger
       className={cn(
@@ -60,7 +62,9 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
         className,
       )}
       {...props}
-    />
+    >
+      {tn(children)}
+    </TabsPrimitive.Trigger>
   );
 }
 

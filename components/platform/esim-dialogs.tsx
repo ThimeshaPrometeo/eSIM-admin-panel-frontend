@@ -11,6 +11,7 @@ import { esimsApi } from "@/lib/api/esims";
 import { formatDate } from "@/lib/platform/dates";
 import type { EsimPlan } from "@/lib/platform/types";
 import { BYTES, formatPlanData } from "@/lib/platform/units";
+import { useI18n } from "@/lib/i18n";
 
 /** Extend a plan's expiry (admin/staff, reason required; spec 8.4). */
 export function ExtendPlanDialog({ esimId, plan, onOpenChange }: { esimId: string; plan: EsimPlan | null; onOpenChange: (o: boolean) => void }) {
@@ -24,6 +25,7 @@ export function ExtendPlanDialog({ esimId, plan, onOpenChange }: { esimId: strin
 function ExtendForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan; onDone: () => void }) {
   const id = useId();
   const [days, setDays] = useState("7");
+  const { t, name } = useI18n();
   const [reason, setReason] = useState("");
   const { run, pending } = useAction();
   const base = plan.expiresAt ? new Date(plan.expiresAt) : new Date();
@@ -31,11 +33,11 @@ function ExtendForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan; 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Extend {plan.name}</DialogTitle>
-        <DialogDescription>Now expires {formatDate(plan.expiresAt)}. The reason is kept in the audit log.</DialogDescription>
+        <DialogTitle>{t("Extend {name}", { name: name(plan.name) })}</DialogTitle>
+        <DialogDescription>{t("Now expires {date}. The reason is kept in the audit log.", { date: formatDate(plan.expiresAt) })}</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={`${id}-d`} label="Extra days" hint={`New expiry: ${formatDate(next)}`}>
+        <Field id={`${id}-d`} label="Extra days" hint={t("New expiry: {date}", { date: formatDate(next) })}>
           <Input id={`${id}-d`} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
         </Field>
         <Field id={`${id}-r`} label="Reason">
@@ -49,7 +51,7 @@ function ExtendForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan; 
         <Button
           disabled={!(Number(days) > 0) || reason.trim().length < 3 || pending}
           onClick={async () => {
-            const r = await run(() => esimsApi.extendPackage(esimId, plan.id, { days: Number(days), reason }), { success: "Package extended", description: `Now expires ${formatDate(next)}.` });
+            const r = await run(() => esimsApi.extendPackage(esimId, plan.id, { days: Number(days), reason }), { success: t("Package extended"), description: t("Now expires {date}.", { date: formatDate(next) }) });
             if (r.ok) onDone();
           }}
         >
@@ -60,7 +62,7 @@ function ExtendForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan; 
   );
 }
 
-/** Add data to a plan (admin/staff, reason required). The hold grows first; shows the new total. */
+/** Add data to a plan (admin/staff, reason required); shows the new total. Refused while the owner's credit is stopped. */
 export function AddDataDialog({ esimId, plan, onOpenChange }: { esimId: string; plan: EsimPlan | null; onOpenChange: (o: boolean) => void }) {
   return (
     <Dialog open={!!plan} onOpenChange={onOpenChange}>
@@ -73,17 +75,18 @@ function AddDataForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan;
   const id = useId();
   const [amount, setAmount] = useState("1");
   const [unit, setUnit] = useState<"MB" | "GB">("GB");
+  const { t, name } = useI18n();
   const [reason, setReason] = useState("");
   const { run, pending } = useAction();
   const add = Math.round(Number(amount || 0) * BYTES[unit]);
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Add data to {plan.name}</DialogTitle>
-        <DialogDescription>The package&apos;s hold grows first; if the wallet can&apos;t cover it, nothing changes.</DialogDescription>
+        <DialogTitle>{t("Add data to {name}", { name: name(plan.name) })}</DialogTitle>
+        <DialogDescription>{t("Usage of the extra data is charged per MB from the owner's credit, like the rest. Not possible while their credit is stopped.")}</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={`${id}-a`} label="Add" hint={`New total: ${formatPlanData(plan.limitBytes + add)}`}>
+        <Field id={`${id}-a`} label="Add" hint={t("New total: {data}", { data: formatPlanData(plan.limitBytes + add) })}>
           <div className="flex gap-2">
             <Input id={`${id}-a`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
             <Select value={unit} onValueChange={(u) => setUnit(u as "MB" | "GB")}>
@@ -108,7 +111,7 @@ function AddDataForm({ esimId, plan, onDone }: { esimId: string; plan: EsimPlan;
         <Button
           disabled={!(add > 0) || reason.trim().length < 3 || pending}
           onClick={async () => {
-            const r = await run(() => esimsApi.addPackageData(esimId, plan.id, { addBytes: add, reason }), { success: "Data added", description: `${plan.name} now has ${formatPlanData(plan.limitBytes + add)}.` });
+            const r = await run(() => esimsApi.addPackageData(esimId, plan.id, { addBytes: add, reason }), { success: t("Data added"), description: t("{name} now has {data}.", { name: name(plan.name), data: formatPlanData(plan.limitBytes + add) }) });
             if (r.ok) onDone();
           }}
         >
@@ -131,6 +134,7 @@ export function EmailQrDialog({ esimId, open, onOpenChange, defaultEmail }: { es
 function EmailQrForm({ esimId, defaultEmail, onDone }: { esimId: string; defaultEmail: string | null; onDone: () => void }) {
   const id = useId();
   const [email, setEmail] = useState(defaultEmail ?? "");
+  const { t } = useI18n();
   const { run, pending } = useAction();
   const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   return (
@@ -149,7 +153,7 @@ function EmailQrForm({ esimId, defaultEmail, onDone }: { esimId: string; default
         <Button
           disabled={!valid || pending}
           onClick={async () => {
-            const r = await run(() => esimsApi.emailEsimQr(esimId, email), { success: "QR code emailed", description: `Sent to ${email}.` });
+            const r = await run(() => esimsApi.emailEsimQr(esimId, email), { success: t("QR code emailed"), description: t("Sent to {email}.", { email }) });
             if (r.ok) onDone();
           }}
         >

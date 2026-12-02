@@ -15,7 +15,6 @@ import { EmptyState } from "@/components/platform/primitives";
 import { LiveGlobe } from "@/components/platform/three/lazy";
 import { FactChip, TemplateStatusChip, ZoneUseChip } from "@/components/platform/zone-bits";
 import { ZoneMoveDialog } from "@/components/platform/zone-move-dialog";
-import { ZoneReserveCard } from "@/components/platform/zone-reserve-card";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { catalogueApi } from "@/lib/api/catalogue";
@@ -23,18 +22,19 @@ import { errorMessage } from "@/lib/api/errors";
 import { peopleApi } from "@/lib/api/people";
 import { exportCsv, exportPdf, exportXlsx, type ExportColumn } from "@/lib/exports";
 import { countryFlag } from "@/lib/platform/coverage";
-import { formatPerGb, formatPerMb } from "@/lib/platform/money";
+import { formatMoney, formatPerGb, formatPerMb } from "@/lib/platform/money";
 import type { ZoneDetail, ZonePageNetwork } from "@/lib/platform/types";
 import { countryExtremes } from "@/lib/platform/zone-builder";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
- * One location zone (admin/staff): header, price summary, the network that
- * sets the default hold, the templates on it, a small map, and its networks
+ * One location zone (admin/staff): header, price summary, the templates on it, a small map, and its networks
  * grouped by country with supplier cost and the price for retail or one
  * reseller. Admins build a new version from it or move templates to it.
  */
 export function ZoneDetailClient({ id }: { id: string }) {
+  const { t } = useI18n();
   const { me, rules } = usePermission();
   const canEdit = rules.canEditPlans(me);
   const [resellerId, setResellerId] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export function ZoneDetailClient({ id }: { id: string }) {
         description={errorMessage(error)}
         action={
           <Button asChild variant="secondary">
-            <Link href="/esim/zones">Back to location zones</Link>
+            <Link href="/esim/zones">{t("Back to location zones")}</Link>
           </Button>
         }
       />
@@ -60,7 +60,7 @@ export function ZoneDetailClient({ id }: { id: string }) {
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
         <Link href="/esim/zones">
           <ArrowLeft strokeWidth={1.5} />
-          Location zones
+          {t("Location zones")}
         </Link>
       </Button>
       {!z ? (
@@ -79,23 +79,21 @@ export function ZoneDetailClient({ id }: { id: string }) {
               </h1>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 text-small text-fg-2">
-                  Supplier zone ID <span className="font-mono text-fg">{z.supplierZoneId}</span>
+                  {t("Supplier zone ID")} <span className="font-mono text-fg">{z.supplierZoneId}</span>
                   <CopyButton value={z.supplierZoneId} label="Copy supplier zone ID" className="size-6" />
                 </span>
                 <FactChip>{z.sponsor}</FactChip>
                 <FactChip>{z.networkProfile}</FactChip>
                 <FactChip>
-                  {z.countryCount} countr{z.countryCount === 1 ? "y" : "ies"}
+                  {t(z.countryCount === 1 ? "{n} country" : "{n} countries", { n: z.countryCount })}
                 </FactChip>
-                <FactChip>
-                  {z.networkCount} network{z.networkCount === 1 ? "" : "s"}
-                </FactChip>
-                {z.unpricedNetworks ? <FactChip tone="warning">{z.unpricedNetworks} without price</FactChip> : null}
+                <FactChip>{t(z.networkCount === 1 ? "{n} network" : "{n} networks", { n: z.networkCount })}</FactChip>
+                {z.unpricedNetworks ? <FactChip tone="warning">{t("{n} without price", { n: z.unpricedNetworks })}</FactChip> : null}
                 <ZoneUseChip inUse={z.inUse} />
               </div>
               {z.builtFrom ? (
                 <p className="mt-1.5 text-small text-fg-3">
-                  New version of{" "}
+                  {t("New version of")}{" "}
                   <Link href={`/esim/zones/${z.builtFrom.id}`} className="text-fg-2 hover:underline">
                     {z.builtFrom.name}
                   </Link>
@@ -111,13 +109,13 @@ export function ZoneDetailClient({ id }: { id: string }) {
                 <Button asChild>
                   <Link href={`/esim/zones/new?from=${z.id}`}>
                     <GitBranchPlus strokeWidth={1.75} />
-                    Build a new version
+                    {t("Build a new version")}
                   </Link>
                 </Button>
               </div>
             ) : null}
           </header>
-          <Summary z={z} canEdit={canEdit} />
+          <Summary z={z} />
           <NetworksCard z={z} resellerId={resellerId} setResellerId={setResellerId} />
           {canEdit ? <ZoneMoveDialog open={moving} onOpenChange={setMoving} zone={z} source="pick" /> : null}
         </>
@@ -126,13 +124,14 @@ export function ZoneDetailClient({ id }: { id: string }) {
   );
 }
 
-function Summary({ z, canEdit }: { z: ZoneDetail; canEdit: boolean }) {
+function Summary({ z }: { z: ZoneDetail }) {
   const countries = useMemo(() => [...new Set(z.networks.map((n) => n.iso2).filter((x) => /^[A-Z]{2}$/.test(x)))], [z.networks]);
   const s = z.perGb;
+  const { t: tt, name } = useI18n();
   return (
-    <div className="grid shrink-0 gap-3 sm:grid-cols-2 xl:grid-cols-[170px_minmax(0,1fr)_240px]">
+    <div className="grid shrink-0 gap-3 sm:grid-cols-[170px_minmax(0,1fr)]">
       <GlassCard className="!p-4" data-testid="zone-price-summary">
-        <h2 className="text-small font-medium text-fg-2">Supplier price per GB</h2>
+        <h2 className="text-small font-medium text-fg-2">{tt("Supplier price per GB")}</h2>
         {s ? (
           <dl className="mt-2 flex flex-col gap-1.5">
             {(
@@ -143,44 +142,43 @@ function Summary({ z, canEdit }: { z: ZoneDetail; canEdit: boolean }) {
               ] as const
             ).map(([k, v]) => (
               <div key={k} className="flex items-baseline justify-between gap-2">
-                <dt className="text-small text-fg-3">{k}</dt>
+                <dt className="text-small text-fg-3">{tt(k)}</dt>
                 <dd className="text-body font-semibold tabular">{formatPerGb(v / 1024)}</dd>
               </div>
             ))}
           </dl>
         ) : (
-          <p className="mt-2 text-body text-fg-3">No priced networks.</p>
+          <p className="mt-2 text-body text-fg-3">{tt("No priced networks.")}</p>
         )}
         {z.spreadWarning && s ? (
           <p className="mt-2 flex items-start gap-1.5 text-small text-fg-2">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" strokeWidth={1.75} />
-            Wide spread: {s.spread.toFixed(0)}× the cheapest (warning above {z.spreadThreshold}×).
+            {tt("Wide spread: {n}× the cheapest (warning above {max}×).", { n: s.spread.toFixed(0), max: z.spreadThreshold })}
           </p>
         ) : null}
       </GlassCard>
-      <ZoneReserveCard z={z} canEdit={canEdit} />
-      <div className="flex flex-col gap-3 sm:col-span-2 xl:col-span-1">
-      <GlassCard className="flex-1 !p-4" data-testid="zone-templates">
-        <h2 className="text-small font-medium text-fg-2">Templates using this zone ({z.templates.length})</h2>
+      <div className="flex flex-col gap-3 lg:flex-row">
+      <GlassCard className="min-w-0 flex-1 !p-4" data-testid="zone-templates">
+        <h2 className="text-small font-medium text-fg-2">{tt("Templates using this zone ({n})", { n: z.templates.length })}</h2>
         {z.templates.length ? (
           <ul className="mt-2 flex max-h-24 flex-col gap-1 overflow-y-auto">
             {z.templates.map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-2">
                 <Link href={`/esim/plans/${t.id}`} className="truncate text-body hover:underline focus-visible:outline-2 focus-visible:outline-primary">
-                  {t.name}
+                  {name(t.name)}
                 </Link>
                 <TemplateStatusChip status={t.status} />
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-body text-fg-3">None. This zone is unused; it stays listed so it can be used again.</p>
+          <p className="mt-2 text-body text-fg-3">{tt("None. This zone is unused; it stays listed so it can be used again.")}</p>
         )}
       </GlassCard>
-      <GlassCard className="relative h-32 shrink-0 overflow-hidden !p-0" data-testid="zone-map">
+      <GlassCard className="relative h-32 shrink-0 overflow-hidden !p-0 lg:h-auto lg:w-[320px]" data-testid="zone-map">
         <LiveGlobe mode="compact" look="map" lit={countries} focusCountry={countries.length === 1 ? countries[0] : null} initialView={[35, 15]} />
         <p className="pointer-events-none absolute bottom-2 left-3 text-small text-fg-3">
-          {countries.length} countr{countries.length === 1 ? "y" : "ies"} lit
+          {tt(countries.length === 1 ? "{n} country lit" : "{n} countries lit", { n: countries.length })}
         </p>
       </GlassCard>
       </div>
@@ -192,6 +190,7 @@ type Group = { iso2: string; country: string; nets: ZonePageNetwork[] };
 
 function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; resellerId: string | null; setResellerId: (v: string | null) => void }) {
   const fit = useFit();
+  const { t, country } = useI18n();
   const { me } = usePermission();
   const resellers = useResource(() => peopleApi.listResellerOptions(), ["reseller-options"]);
   const [q, setQ] = useState("");
@@ -209,27 +208,31 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
   // single-country zones start expanded
   const [open, setOpen] = useState<Set<string>>(() => new Set(groups.length === 1 ? [groups[0]!.iso2] : []));
   const extremes = useMemo(() => countryExtremes(z.networks), [z.networks]);
-  const priceFor = z.priceFor.kind === "retail" ? "Retail" : z.priceFor.name;
+  const priceFor = z.priceFor.kind === "retail" ? t("Retail") : z.priceFor.name;
   const allOpen = groups.length > 0 && groups.every((g) => open.has(g.iso2));
   const cols = 10 + (voiceSms ? 2 : 0);
 
   const doExport = async (format: "csv" | "xlsx" | "pdf") => {
     if (!me) return;
     setExporting(format);
-    const note = (n: ZonePageNetwork) => (n.costPerMb === null ? "No price" : extremes.get(n.iso2)?.cheapest === n.id ? "Cheapest" : extremes.get(n.iso2)?.dearest === n.id ? "Most expensive" : "");
+    const note = (n: ZonePageNetwork) => t(n.costPerMb === null ? "No price" : extremes.get(n.iso2)?.cheapest === n.id ? "Cheapest" : extremes.get(n.iso2)?.dearest === n.id ? "Most expensive" : "");
+    const yes = (b: boolean) => t(b ? "Yes" : "No");
+    const supMb = t("Supplier €/MB");
+    const supGb = t("Supplier €/GB");
+    const forGb = t("{who} €/GB", { who: priceFor });
     const columns: ExportColumn<ZonePageNetwork>[] = [
-      { header: "Country", value: (n) => n.country, width: 20 },
-      { header: "Country code", value: (n) => n.iso2, width: 10 },
-      { header: "Operator", value: (n) => n.operator, width: 24 },
+      { header: t("Country"), value: (n) => country(n.iso2, n.country), width: 20 },
+      { header: t("Country code"), value: (n) => n.iso2, width: 10 },
+      { header: t("Operator"), value: (n) => n.operator, width: 24 },
       { header: "TADIG", value: (n) => n.tadigs.join(" "), width: 12 },
       { header: "MCC-MNC", value: (n) => n.mccMnc.replace(/,/g, " "), width: 16 },
-      { header: "Supplier €/MB", value: (n) => n.costPerMb, width: 14 },
-      { header: "Supplier €/GB", value: (n) => (n.costPerMb === null ? null : Math.round(n.costPerMb * 1024 * 100) / 100), width: 14 },
-      { header: `${priceFor} €/GB`, value: (n) => (n.pricePerMb === null ? null : Math.round(n.pricePerMb * 1024 * 100) / 100), width: 16 },
-      { header: "4G", value: (n) => (n.lte ? "Yes" : "No"), width: 6 },
-      { header: "5G", value: (n) => (n.nr ? "Yes" : "No"), width: 6 },
-      { header: "VoLTE", value: (n) => (n.volte ? "Yes" : "No"), width: 7 },
-      { header: "Note", value: note, width: 14 },
+      { header: supMb, value: (n) => n.costPerMb, width: 14 },
+      { header: supGb, value: (n) => (n.costPerMb === null ? null : Math.round(n.costPerMb * 1024 * 100) / 100), width: 14 },
+      { header: forGb, value: (n) => (n.pricePerMb === null ? null : Math.round(n.pricePerMb * 1024 * 100) / 100), width: 16 },
+      { header: "4G", value: (n) => yes(n.lte), width: 6 },
+      { header: "5G", value: (n) => yes(n.nr), width: 6 },
+      { header: "VoLTE", value: (n) => yes(n.volte), width: 7 },
+      { header: t("Note"), value: note, width: 14 },
     ];
     const rows = groups.flatMap((g) => g.nets);
     const base = `zone-${z.name.replace(/[^\w-]+/g, "_")}-${z.supplierZoneId}`;
@@ -239,12 +242,12 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
       else
         await exportPdf({
           fileName: `${base}.pdf`,
-          title: `Location zone ${z.name} (${z.supplierZoneId})`,
-          subtitle: `${z.sponsor} · ${z.networkProfile} · ${z.countryCount} countries · ${z.networkCount} networks · prices for ${priceFor}`,
-          columns: columns.map((c) => ({ ...c, value: (n: ZonePageNetwork) => { const v = c.value(n); return typeof v === "number" ? (c.header.includes("€/MB") ? formatPerMb(v) : `€${v.toFixed(2)}`) : v; } })),
+          title: t("Location zone {name} ({id})", { name: z.name, id: z.supplierZoneId }),
+          subtitle: `${z.sponsor} · ${z.networkProfile} · ${t("{n} countries", { n: z.countryCount })} · ${t("{n} networks", { n: z.networkCount })} · ${t("prices for {who}", { who: priceFor })}`,
+          columns: columns.map((c) => ({ ...c, value: (n: ZonePageNetwork) => { const v = c.value(n); return typeof v === "number" ? (c.header === supMb ? formatPerMb(v) : formatMoney(v)) : v; } })),
           rows,
           watermark: { fullName: me.fullName, username: me.username },
-          rightAligned: ["Supplier €/MB", "Supplier €/GB", `${priceFor} €/GB`],
+          rightAligned: [supMb, supGb, forGb],
         });
     } finally {
       setExporting(null);
@@ -252,7 +255,7 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
   };
 
   return (
-    <section className={cn("glass-card flex flex-col !p-0", fit && "min-h-0 flex-1")} aria-label="Networks in this zone">
+    <section className={cn("glass-card flex flex-col !p-0", fit && "min-h-0 flex-1")} aria-label={t("Networks in this zone")}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
         <SearchInput value={q} onChange={setQ} placeholder="Country, operator, TADIG or MCC-MNC" />
         <FilterSelect
@@ -260,7 +263,7 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
           value={resellerId}
           onChange={setResellerId}
           all="Price for: Retail"
-          options={(resellers.data ?? []).map((r) => ({ value: r.id, label: `Price for: ${r.name}` }))}
+          options={(resellers.data ?? []).map((r) => ({ value: r.id, label: t("Price for: {name}", { name: r.name }) }))}
           className="sm:w-56"
         />
         <DropdownMenu>
@@ -279,7 +282,7 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
               }}
             >
               <span className="grid size-4 place-items-center">{voiceSms ? <Check strokeWidth={2} /> : null}</span>
-              Voice and SMS prices
+              {t("Voice and SMS prices")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -288,7 +291,7 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
         </Button>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {(["csv", "xlsx", "pdf"] as const).map((f) => (
-            <Button key={f} variant="secondary" size="sm" disabled={!!exporting} onClick={() => doExport(f)} aria-label={`Export the networks as ${f === "xlsx" ? "Excel" : f.toUpperCase()}`}>
+            <Button key={f} variant="secondary" size="sm" disabled={!!exporting} onClick={() => doExport(f)} aria-label={t("Export the networks as {format}", { format: f === "xlsx" ? "Excel" : f.toUpperCase() })}>
               <FileDown strokeWidth={1.5} />
               {f === "xlsx" ? "Excel" : f.toUpperCase()}
             </Button>
@@ -299,23 +302,23 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
         {!groups.length ? (
           <EmptyState illustration="signal" title="No networks match" description="Try another country, operator, TADIG or MCC-MNC." />
         ) : (
-          <table className="w-full min-w-[1080px] text-body" aria-label="Networks grouped by country">
+          <table className="w-full min-w-[1080px] text-body" aria-label={t("Networks grouped by country")}>
             <thead className="sticky top-0 z-10 bg-[var(--surface-1)] text-left text-small text-fg-3 backdrop-blur">
               <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
-                <th>Country / operator</th>
-                <th>Code</th>
+                <th>{t("Country / operator")}</th>
+                <th>{t("Code")}</th>
                 <th>TADIG</th>
                 <th>MCC-MNC</th>
-                <th className="text-right">Supplier €/MB</th>
-                <th className="text-right">Supplier €/GB</th>
-                <th className="text-right">{priceFor} €/GB</th>
+                <th className="text-right">{t("Supplier €/MB")}</th>
+                <th className="text-right">{t("Supplier €/GB")}</th>
+                <th className="text-right">{t("{who} €/GB", { who: priceFor })}</th>
                 {voiceSms ? (
                   <>
-                    <th className="text-right">Voice €/min</th>
-                    <th className="text-right">SMS €</th>
+                    <th className="text-right">{t("Voice €/min")}</th>
+                    <th className="text-right">{t("SMS €")}</th>
                   </>
                 ) : null}
-                <th>Technology</th>
+                <th>{t("Technology")}</th>
                 <th />
                 <th />
               </tr>
@@ -335,10 +338,10 @@ function NetworksCard({ z, resellerId, setResellerId }: { z: ZoneDetail; reselle
                           className="flex items-center gap-2 font-medium focus-visible:outline-2 focus-visible:outline-primary"
                         >
                           <ChevronRight className={cn("size-4 transition-transform", isOpen && "rotate-90")} strokeWidth={1.75} />
-                          {countryFlag(g.iso2)} {g.country}
+                          {countryFlag(g.iso2)} {country(g.iso2, g.country)}
                           <span className="font-normal text-fg-3">
-                            · {g.nets.length} network{g.nets.length === 1 ? "" : "s"}
-                            {priced.length ? ` · ${formatPerGb(Math.min(...priced))}${priced.length > 1 ? `–${formatPerGb(Math.max(...priced))}` : ""}/GB` : " · no price"}
+                            · {t(g.nets.length === 1 ? "{n} network" : "{n} networks", { n: g.nets.length })}
+                            {priced.length ? ` · ${formatPerGb(Math.min(...priced))}${priced.length > 1 ? `–${formatPerGb(Math.max(...priced))}` : ""}/GB` : ` · ${t("no price")}`}
                           </span>
                         </button>
                       </td>
@@ -359,6 +362,7 @@ function NetworkRow({ n, extremes, voiceSms }: { n: ZonePageNetwork; extremes?: 
   const [allMcc, setAllMcc] = useState(false);
   const mcc = n.mccMnc.split(",").map((m) => m.trim()).filter(Boolean);
   const mark = extremes?.cheapest === n.id ? "cheapest" : extremes?.dearest === n.id ? "dearest" : null;
+  const { t } = useI18n();
   return (
     <tr className="border-t border-border/50 [&>td]:px-3 [&>td]:py-1.5" data-network={n.operator}>
       <td className="pl-10">{n.operator}</td>
@@ -367,7 +371,7 @@ function NetworkRow({ n, extremes, voiceSms }: { n: ZonePageNetwork; extremes?: 
       <td className="font-mono text-small">
         {allMcc ? mcc.join(", ") : mcc[0]}
         {mcc.length > 1 && !allMcc ? (
-          <button type="button" onClick={() => setAllMcc(true)} className="ml-1.5 rounded-full border border-border px-1.5 text-[11px] text-fg-2 hover:text-fg" aria-label={`Show all ${mcc.length} MCC-MNC codes`}>
+          <button type="button" onClick={() => setAllMcc(true)} className="ml-1.5 rounded-full border border-border px-1.5 text-[11px] text-fg-2 hover:text-fg" aria-label={t("Show all {n} MCC-MNC codes", { n: mcc.length })}>
             +{mcc.length - 1}
           </button>
         ) : null}
@@ -386,19 +390,20 @@ function NetworkRow({ n, extremes, voiceSms }: { n: ZonePageNetwork; extremes?: 
       </td>
       <td>
         {n.costPerMb === null ? (
-          <span className="inline-flex h-5 items-center rounded-full border border-[color-mix(in_oklab,var(--warning)_45%,transparent)] px-2 text-[11px] font-medium text-warning">No price</span>
+          <span className="inline-flex h-5 items-center rounded-full border border-[color-mix(in_oklab,var(--warning)_45%,transparent)] px-2 text-[11px] font-medium text-warning">{t("No price")}</span>
         ) : null}
       </td>
-      <td>{mark ? <span className={cn("text-small", mark === "cheapest" ? "text-accent" : "text-warning")}>{mark === "cheapest" ? "Cheapest" : "Most expensive"}</span> : null}</td>
+      <td>{mark ? <span className={cn("text-small", mark === "cheapest" ? "text-accent" : "text-warning")}>{t(mark === "cheapest" ? "Cheapest" : "Most expensive")}</span> : null}</td>
     </tr>
   );
 }
 
 function VoiceSmsCell() {
+  const { t } = useI18n();
   return (
     <td className="text-right text-fg-3">
       <Tooltip content="Not in the supplier price list yet (data-only packages in v1).">
-        <button type="button" aria-label="Not in the supplier price list yet">
+        <button type="button" aria-label={t("Not in the supplier price list yet")}>
           —
         </button>
       </Tooltip>

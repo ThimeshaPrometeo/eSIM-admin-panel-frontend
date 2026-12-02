@@ -17,9 +17,11 @@ import { useResource } from "@/hooks/use-resource";
 import { catalogueApi } from "@/lib/api/catalogue";
 import { formatDate } from "@/lib/platform/dates";
 import type { Discount } from "@/lib/platform/types";
+import { useI18n } from "@/lib/i18n";
 
 /** Discounts (spec 8.14): per reseller %, optionally per plan; the most specific wins. Admin manages. */
 export function DiscountsClient() {
+  const { t, name } = useI18n();
   const { me, rules } = usePermission();
   const canEdit = rules.canEditDiscounts(me);
   const [resellerId, setResellerId] = useState<string | null>(null);
@@ -41,9 +43,9 @@ export function DiscountsClient() {
       sortValue: (d) => d.resellerName,
       hideable: false,
     },
-    { id: "plan", header: "Applies to", cell: (d) => d.planName ?? <span className="text-fg-2">All package templates</span>, sortValue: (d) => d.planName ?? "" },
+    { id: "plan", header: "Applies to", cell: (d) => (d.planName ? name(d.planName) : <span className="text-fg-2">{t("All package templates")}</span>), sortValue: (d) => d.planName ?? "" },
     { id: "pct", header: "Discount", align: "right", cell: (d) => <span className="font-medium">{d.percent}%</span>, sortValue: (d) => d.percent },
-    { id: "kind", header: "Priority", cell: (d) => <span className="text-small text-fg-2">{d.planId ? "Wins on this plan" : "Default for the reseller"}</span> },
+    { id: "kind", header: "Priority", cell: (d) => <span className="text-small text-fg-2">{t(d.planId ? "Wins on this plan" : "Default for the reseller")}</span> },
     { id: "since", header: "Since", cell: (d) => formatDate(d.createdAt), sortValue: (d) => d.createdAt },
     ...(canEdit
       ? [
@@ -98,11 +100,15 @@ export function DiscountsClient() {
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
         title="Remove this discount?"
-        description={`${removing?.resellerName ?? ""} pays the full price${removing?.planName ? ` on ${removing.planName}` : ""} for all usage from now on, including running packages.`}
+        description={
+          removing?.planName
+            ? t("{reseller} pays the full price on {plan} for all usage from now on, including running packages.", { reseller: removing.resellerName, plan: name(removing.planName) })
+            : t("{reseller} pays the full price for all usage from now on, including running packages.", { reseller: removing?.resellerName ?? "" })
+        }
         confirmLabel="Remove discount"
         destructive
         onConfirm={async () => {
-          const r = await run(() => catalogueApi.deleteDiscount(removing!.id), { success: "Discount removed" });
+          const r = await run(() => catalogueApi.deleteDiscount(removing!.id), { success: t("Discount removed") });
           if (r.ok) setRemoving(null);
         }}
       />

@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Check, Copy, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -65,6 +66,7 @@ export function FilterSelect<V extends string>({
 /** Period (spec 8.1): presets plus a custom range. */
 export function PeriodSelect({ value, onChange, className }: { value: Period; onChange: (p: Period) => void; className?: string }) {
   const id = useId();
+  const { t } = useI18n();
   return (
     <div className={cn("flex flex-wrap items-center gap-2", className)}>
       <Select
@@ -88,7 +90,7 @@ export function PeriodSelect({ value, onChange, className }: { value: Period; on
       {value.preset === "custom" ? (
         <span className="flex items-center gap-2">
           <Input id={`${id}-from`} type="date" aria-label="From" className="w-40" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange(customPeriod(e.target.value, value.to))} />
-          <span className="text-fg-3">to</span>
+          <span className="text-fg-3">{t("to")}</span>
           <Input id={`${id}-to`} type="date" aria-label="To" className="w-40" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange(customPeriod(value.from, e.target.value))} />
         </span>
       ) : null}
@@ -136,7 +138,8 @@ export function ResellerSelect({ value, onChange, all = "All resellers", classNa
 
 /** Price per GB as a range with the typical (median) price (spec 2.1). */
 export function PriceRangeText({ perGb, className }: { perGb: PriceRange | null; className?: string }) {
-  if (!perGb) return <span className="text-fg-3">No price</span>;
+  const { t } = useI18n();
+  if (!perGb) return <span className="text-fg-3">{t("No price")}</span>;
   const same = Math.abs(perGb.max - perGb.min) < 0.005;
   return (
     <span className={cn("tabular", className)}>
@@ -145,7 +148,7 @@ export function PriceRangeText({ perGb, className }: { perGb: PriceRange | null;
       ) : (
         <>
           {formatPerGb(perGb.min / 1024)}–{formatPerGb(perGb.max / 1024)}
-          <span className="text-fg-3"> · typically {formatPerGb(perGb.typical / 1024)}</span>
+          <span className="text-fg-3"> · {t("typically {price}", { price: formatPerGb(perGb.typical / 1024) })}</span>
         </>
       )}
     </span>
@@ -155,11 +158,12 @@ export function PriceRangeText({ perGb, className }: { perGb: PriceRange | null;
 /** Copy to clipboard with a tick for a moment. */
 export function CopyButton({ value, label = "Copy", className }: { value: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
+  const { t } = useI18n();
   return (
     <Tooltip content={done ? "Copied" : label}>
       <button
         type="button"
-        aria-label={label}
+        aria-label={t(label)}
         onClick={async (e) => {
           e.stopPropagation();
           try {
@@ -167,7 +171,7 @@ export function CopyButton({ value, label = "Copy", className }: { value: string
             setDone(true);
             setTimeout(() => setDone(false), 1400);
           } catch {
-            toast.error("Couldn't copy. Select the text and copy it instead.");
+            toast.error(t("Couldn't copy. Select the text and copy it instead."));
           }
         }}
         className={cn("grid size-8 shrink-0 place-items-center rounded-[8px] text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary", className)}
@@ -180,9 +184,10 @@ export function CopyButton({ value, label = "Copy", className }: { value: string
 
 /** Small label/value pair for detail panels. */
 export function Detail({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  const { t } = useI18n();
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <dt className="text-small text-fg-3">{label}</dt>
+      <dt className="text-small text-fg-3">{t(label)}</dt>
       <dd className="min-w-0 text-body">{children}</dd>
     </div>
   );
@@ -190,5 +195,6 @@ export function Detail({ label, children, className }: { label: string; children
 
 /** "Demo zone" chip (demo data only, approved 2026-11-20). */
 export function DemoZoneChip() {
-  return <span className="inline-flex h-5 items-center rounded-full border border-border px-2 text-[11px] font-medium text-fg-2">Demo zone</span>;
+  const { t } = useI18n();
+  return <span className="inline-flex h-5 items-center rounded-full border border-border px-2 text-[11px] font-medium text-fg-2">{t("Demo zone")}</span>;
 }

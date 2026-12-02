@@ -52,10 +52,10 @@ Backend decisions (`D<n>`) are cited by number. Business rules in them apply to 
    `lib/platform/types.ts`. The backend JSON is already **camelCase** (backend CONVENTIONS), so mapping is
    mostly: money strings → `Money`, byte counts → `number` (bytes), ISO strings stay strings until formatted,
    derived UI states (see §7). Domain type names follow the backend schema (`Esim`, `EsimPackage`, `Order`,
-   `Wallet`, `WalletHold`, `UsageCharge`, `ResellerProfile`, `Plan`, `ResellerPlan`, `Discount`, ...).
+   `Wallet` (with `CreditInfo`), `UsageCharge`, `ResellerProfile`, `Plan`, `ResellerPlan`, `Discount`, ...).
 7. **Demo mode mimics the backend, including its errors.** Demo implementations return the same shapes and
-   throw the same `ApiError` codes (`OUTSTANDING_BALANCE`, `ACTIVATION_REQUIRES_FUNDS`,
-   `END_OF_LIFE_FINAL`, 429 daily limit, ...) so error UI is built once.
+   throw the same `ApiError` codes (`NO_CREDIT` when the wallet is stopped, `INSUFFICIENT_CREDIT` for a debit
+   below zero, `END_OF_LIFE_FINAL`, 429 daily limit, ...) so error UI is built once.
 8. **Loading and changing data.** Views load with `useResource(() => api.fn(args), [args])` (hooks/use-resource),
    which reloads when its inputs change or when `dataVersion` goes up, keeping the previous data while
    reloading. Mutations go through `useAction().run(() => api.fn(...), { success: "eSIM suspended" })`
@@ -130,9 +130,17 @@ proxy.ts
   network, with the Yesim price of that day and the markup and discount **in force at the moment the data
   was used**. Markup, discount and retail markup changes apply **from the moment they're saved** (Q-EFFECTIVE),
   including plans already running; a day with a change is split at that moment (the demo spreads a day's
-  data evenly over the day). Running holds are never resized. A plan's charge for a day is its lines summed
-  and rounded to the cent once. Ledger, holds, statements, dashboard and profit are all built from these
-  lines, so pages agree to the cent (pinned by tests).
+  data evenly over the day). A plan's charge for a day is its lines summed and rounded to the cent once, and
+  is taken from the wallet's prepaid credit (spec 2.1; no holds since 2026-12-02). Ledger, credit,
+  statements, dashboard and profit are all built from these lines, so pages agree to the cent (pinned by tests).
+- **Credit** (spec 2.1, demo store: `lib/demo/billing.ts` for the rules, `lib/demo/derive.ts` for the figures):
+  usage is taken from the credit (`chargeUsage`); the credit never goes below €0. At the stop threshold
+  (setting, default €0) every eSIM of the wallet stops, renewals pause and new sales are refused
+  (`assertCanSell` → `409 NO_CREDIT`); later usage is `usage_outstanding`. A credit (`creditWallet`) pays the
+  outstanding amount first and resumes above the threshold. Status OK / Low / Critical / Stopped: Low at 25%
+  and Critical at 10% of the last top-up (`creditStatus`); "about N days left" = credit above the threshold ÷
+  the average daily usage charge of the last 7 days (`creditInfo`). Components only format these figures
+  (`lib/platform/credit.ts`: `daysLeftText`, `daysLeftShort`, `creditTone`).
 - **Dates:** UTC ISO strings from the API; shown in the user's time zone (tenant default Asia/Colombo) with
   relative times where helpful. Formatting only through `lib/platform/dates.ts`.
 - **Estimated** amounts always carry an "Estimated" chip until final (D82).
@@ -145,9 +153,9 @@ Each status maps to a label, a chip tone (`positive` Emerald = active/success/fi
 |---|---|---|
 | eSIM | `ACTIVE`, `INACTIVE`, `DISCONNECTED`, `SUSPENDED` (+ `suspendedBy` reseller/admin/rule), `END_OF_LIFE`, `UNKNOWN` | Active, Inactive, Disconnected, Suspended by reseller / by admin / by rule, End of life, Unknown |
 | Install | `not_installed`, `downloaded`, `installed`, `enabled`, `disabled`, `deleted`, `error`, `unknown` + `installStatusRaw` | Not installed, Downloaded, Installed, Enabled, Disabled, Deleted, Error; unknown shows the raw value as is |
-| Plan on an eSIM (`planState`, approved mapping; backlog BB-2) | order `awaiting_funds` → awaiting funds · hold `waiting` + blocked → blocked no funds · hold `exhausted` → blocked hold used up · `adminBlocked` → blocked by admin · package `pending_activation` → pending first use · `active` → active · `expired`/`depleted` → expired · `deleted` or hold `settled` → ended | Awaiting funds, Blocked: no funds, Blocked: hold used up, Blocked by admin, Pending first use, Active, Expired, Ended |
-| Order | `awaiting_funds`, `pending`, `completed`, `failed`, `needs_check`, `cancelled` | Awaiting funds, Pending, Completed, Failed, Being verified, Cancelled |
-| Hold | `waiting`, `active`, `exhausted`, `ending`, `settled`, `released`, `cancelled` | Waiting, Active, Used up, Ending, Settled, Released, Cancelled |
+| Plan on an eSIM (`planState`, approved mapping; backlog BB-2) | `deleted` → ended · `expired`/`depleted` → expired · `adminBlocked` → blocked by admin · paying wallet stopped (credit ≤ stop threshold or outstanding > 0) → stopped no credit · package `pending_activation` → pending first use · otherwise active | Stopped: no credit, Blocked by admin, Pending first use, Active, Expired, Ended |
+| Order | `pending`, `completed`, `failed`, `needs_check`, `cancelled` | Pending, Completed, Failed, Being verified, Cancelled |
+| Wallet credit (`CreditStatus`) | `ok`, `low` (≤ 25% of last top-up), `critical` (≤ 10%), `stopped` (credit ≤ stop threshold, default €0) | OK, Low, Critical, Stopped |
 | Usage charge | `accruing`, `rated`, `posted` | Estimated, Final, Final (posted) |
 | Top-up request | `pending`, `approved`, `rejected`, `cancelled` | as is |
 | Alert | `open`, `acknowledged`, `resolved` | as is |
@@ -163,7 +171,23 @@ Each status maps to a label, a chip tone (`positive` Emerald = active/success/fi
 - Sentence case everywhere; no all-caps labels, no eyebrow text.
 - A button and its toast use the same verb: "Suspend eSIM" → "eSIM suspended".
 - Errors say what happened and how to fix it. Map backend error codes to messages in `lib/api/errors.ts`.
-- v1 is data only: no phone numbers, calls, SMS or VoIP anywhere.
+- v1 is data only: no calls or VoIP, and no phone numbers or SMS for customers. **Exceptions (2026-11-30):**
+  admin/staff **Support tools** may send an SMS to an eSIM, and the eSIM search matches its phone number
+  (MSISDN) when the supplier has one; nowhere else shows it.
+- **eSIM names** come from `esimDisplayName()` (`lib/platform/esim-rules.ts`): "<customer> · <label>", the
+  customer or the label alone, else "eSIM ••• <last 4 of ICCID>". The full ICCID (mono, copy button) stays as a
+  second line under the name; never remove it.
+- **Languages (2026-12-01, extended 2026-12-02):** English and Italian, picked in the top bar (`LanguageToggle`)
+  and remembered on the device. Copy stays written in English in the code and goes through `t()` from
+  `useI18n()` (`lib/i18n`), or `tr()` from `lib/i18n/translate` outside React. The Italian lives in one file per
+  area (`lib/i18n/it-common.ts`, `it-dashboard.ts`, `it-products.ts`, `it-resellers.ts`, `it-esims.ts`), keyed by
+  the English string with the same `{placeholders}`; a key in two files must have the same Italian (tested). A
+  string without an entry shows in English. The ui primitives and shared platform pieces (Button, dialog titles,
+  SelectItem, TableHead, Field, PageHeader, EmptyState, DataTable headers, StatusChip…) translate the plain text
+  they receive, so a static label passed to them needs only a dictionary entry. Text with values goes through
+  `t("Delete {name}", { name })`, never `Delete {name}` in JSX. Money, dates and units (`lib/platform`) format in
+  the chosen language; template names show via `name()`, countries via `country()`. Changing the language
+  remounts the page.
 
 ## 9. Visual rules (details in spec §7)
 

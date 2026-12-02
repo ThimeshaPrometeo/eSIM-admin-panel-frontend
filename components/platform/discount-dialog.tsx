@@ -13,6 +13,7 @@ import { catalogueApi } from "@/lib/api/catalogue";
 import { peopleApi } from "@/lib/api/people";
 import { formatPerGb } from "@/lib/platform/money";
 import type { Discount } from "@/lib/platform/types";
+import { useI18n } from "@/lib/i18n";
 
 /** Create or edit a discount (spec 8.14), admin only, with a live price preview on a sample network. */
 export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { discount: Discount | null; resellerId?: string; onDone: () => void }) {
@@ -30,6 +31,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
   );
   const { run, pending } = useAction();
   const valid = !!resellerId && percent !== "" && pct > 0 && pct < 100;
+  const { t, name } = useI18n();
 
   return (
     <>
@@ -41,7 +43,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
         <Field id={`${id}-r`} label="Reseller">
           <Select value={resellerId} onValueChange={setResellerId} disabled={!!discount || !!fixedReseller}>
             <SelectTrigger id={`${id}-r`}>
-              <SelectValue placeholder="Choose a reseller" />
+              <SelectValue placeholder={t("Choose a reseller")} />
             </SelectTrigger>
             <SelectContent>
               {(resellers.data ?? []).map((r) => (
@@ -61,7 +63,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
               <SelectItem value="all">All package templates</SelectItem>
               {(plans.data ?? []).map((p) => (
                 <SelectItem key={p.id} value={p.id}>
-                  {p.name}
+                  {name(p.name)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -74,16 +76,16 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
       <div className="mt-5 rounded-control border border-border bg-surface-2/60 p-4" aria-live="polite">
         {preview.data ? (
           <>
-            <p className="text-small text-fg-3">Price per GB on {preview.data.network}</p>
+            <p className="text-small text-fg-3">{t("Price per GB on {network}", { network: preview.data.network })}</p>
             <p className="mt-1 flex items-center gap-2 text-section font-semibold tabular">
               <span className="text-fg-2 line-through decoration-fg-3/60">{formatPerGb(preview.data.beforePerGb / 1024)}</span>
               <ArrowRight className="size-4 text-fg-3" strokeWidth={1.5} />
               <span>{formatPerGb(preview.data.afterPerGb / 1024)}</span>
             </p>
-            <p className="mt-1 text-small text-fg-3">Now {preview.data.currentPercent}% off; the reseller sees only the result, never the markup or the discount rate behind it.</p>
+            <p className="mt-1 text-small text-fg-3">{t("Now {n}% off; the reseller sees only the result, never the markup or the discount rate behind it.", { n: preview.data.currentPercent })}</p>
           </>
         ) : (
-          <p className="text-body text-fg-3">Choose a reseller and a percentage to preview the price.</p>
+          <p className="text-body text-fg-3">{t("Choose a reseller and a percentage to preview the price.")}</p>
         )}
       </div>
       <DialogFooter>
@@ -95,7 +97,7 @@ export function DiscountForm({ discount, resellerId: fixedReseller, onDone }: { 
           onClick={async () => {
             const r = await run(
               () => (discount ? catalogueApi.updateDiscount(discount.id, { percent: pct }) : catalogueApi.createDiscount({ resellerId, planId: planId === "all" ? null : planId, percent: pct })),
-              { success: discount ? "Discount saved" : "Discount added" },
+              { success: t(discount ? "Discount saved" : "Discount added") },
             );
             if (r.ok) onDone();
           }}

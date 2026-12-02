@@ -10,8 +10,8 @@ actions change it. Names of entities and fields follow the backend schema (`sche
 | Location | `lib/demo/` (`seed/*.ts` generators, `store.ts`, `persist.ts`, `rng.ts`, `networks.generated.ts`) |
 | Determinism | One seeded PRNG (mulberry32, fixed seed `20261119`). Dates are generated **relative to "today"** in Asia/Colombo so the demo always looks current; given the same day, the data is identical |
 | Network data | `scripts/build-networks.ts` (`pnpm build:networks`, output committed) turns the two CSVs in `docs/reference/` into `lib/demo/seed/catalogue.json`: 401 networks with operator, TADIGs, MCC-MNC, `costPerMb` (`null` when blank), 4G/5G/VoLTE, and the zones. The browser never parses CSV. Countries with at least one priced network: **172** (computed, e.g. for the sign-in page) |
-| Store | Plain in-memory object of tables (`users`, `resellers`, `esims`, `packages`, `orders`, `wallets`, `holds`, `ledger`, `usageCharges`, ...). Demo `lib/api/*.demo.ts` functions read/write it, apply the caller's **scope** and **permissions** exactly like the backend, and return the backend response shapes |
-| Persistence | Whole store serialised to `localStorage` key `esim-demo:v<schemaVersion>` after each mutation (debounced). A schema version bump discards old data and reseeds. Current: **v21** (2026-11-26: template lifecycle, priority, destination list, template-wide renewal pause, zones built in the demo kept in `builtZones`) |
+| Store | Plain in-memory object of tables (`users`, `resellers`, `esims`, `packages`, `orders`, `renewals`, `wallets`, `creditEvents`, `ledger`, `topups`, `usage`, ...). Demo `lib/api/*.demo.ts` functions read/write it, apply the caller's **scope** and **permissions** exactly like the backend, and return the backend response shapes |
+| Persistence | Whole store serialised to `localStorage` key `esim-demo:v<schemaVersion>` after each mutation (debounced). A schema version bump discards old data and reseeds. Current: **v24** (2026-12-02: prepaid credit replaces holds; wallets carry credit, `outstanding` and `stoppedAt`, stop and resume events in `creditEvents`, new ledger type `usage_outstanding`, orders carry `expectedCost`). Earlier: v21 (2026-11-26: template lifecycle, priority, destination list, template-wide renewal pause, zones built in the demo kept in `builtZones`) |
 | Reset | User menu → "Reset demo data" → confirm → reseed, keep the signed-in role |
 | Latency | Random 150–600 ms per call (seeded per call so it's not jumpy); configurable to 0 in tests |
 | Errors | Demo functions throw `ApiError` with the backend's codes (see §6) |
@@ -53,10 +53,13 @@ list and is never charged at €0. Network profiles: SP05 → `SP05_YESEN01`, SP
 | Iliad Italy | ITAFM | 222-50 | 0.000428 | 0.44 | cheapest |
 | Wind Italy | ITAWI | 222-88, 222-44 | 0.000648 | 0.66 | no VoLTE |
 | Vodafone Italy | ITAOM | 222-10, 222-06 | 0.000762 | 0.78 | |
-| TIM Italy | ITASI | 222-01 | 0.002584 | 2.65 | most expensive: sets the **reserve per package** (zone page "High on this zone": €2.65 > 3 × the €0.72 median) |
+| TIM Italy | ITASI | 222-01 | 0.002584 | 2.65 | most expensive: about 6× the cheapest, so the zone shows the spread warning |
 
-Italy's default hold = 30 GB × 1,024 MB × €0.002584 × 1.25 (default markup) = **€99.23**. Without TIM
-(e.g. a built "Italy no TIM" zone) Vodafone sets it: 30 × 1,024 × 0.000762 × 1.25 = €29.26.
+Italy's typical (median) supplier price is €0.000705/MB (between Wind and Vodafone), so a typical 30 GB
+package costs us 30 × 1,024 × 0.000705 = **€21.66** (€27.08 at the default 25% markup). Without TIM (e.g. a
+built "Italy no TIM" zone) the median is Wind's €0.000648/MB: the zone builder's "Typical cost of a 5 GB
+package" (default markup) goes from about €4.51 to €4.15. Nothing is reserved (holds were removed on
+2026-12-02); these are expected costs only.
 
 Zones built in the demo ("Build a zone", "Build a new version") get ids `zb<n>` and supplier IDs from 82000,
 are kept in the store (`builtZones`) and join the catalogue for every reader. Moving all templates off a zone
@@ -64,8 +67,8 @@ makes it **Unused**.
 
 **Sponsor prices.** SP05 = the reference price list. SP06's real list hasn't arrived: in demo mode each
 network's SP06 price is its SP05 price × a fixed factor between 0.88 and 1.12 (`sponsorFactor` in
-`lib/demo/catalogue.ts`), shown as "SP06 (demo prices)". Rating, holds, the price list, coverage and the
-simulator all use the template's sponsor. **Stock** is per sponsor: 41 SP05 + 16 SP06 = 57 free.
+`lib/demo/catalogue.ts`), shown as "SP06 (demo prices)". Rating, expected costs, the price list, coverage
+and the simulator all use the template's sponsor. **Stock** is per sponsor: 41 SP05 + 16 SP06 = 57 free.
 
 Coverage (countries reachable by an **Available** template) = ENIGMA_LZ ∪ Italy ∪ Orange = **159 countries**.
 Italy is reached by **8** Available templates (3 Italy, 3 ENIGMA_LZ, 2 Orange).
@@ -75,35 +78,37 @@ Italy is reached by **8** Available templates (3 Italy, 3 ENIGMA_LZ, 2 Orange).
 The account's real templates (OCS "Prepaid package templates"); no invented ones. Valid 31 days and renewing
 monthly, as many packages as the name says (Italy: 7; the rest until stopped), except Italy 2 months (65 days,
 one package). Throttling off, hotspot allowed, priority 1. Data amounts the names don't give are the demo's
-choice. ENIGMA_LZ and Orange reach €38/GB at their dearest network, so a calculated hold would be €380 for
-10 GB: those templates carry a hold set by the admin (about €12.80 per GB; €320 for 50 GB). Orange 50GB 6
-Months is for Nomad Connect only.
+choice. No template has a hold override any more (holds were removed on 2026-12-02); the list shows a
+**Typical package** cost instead: the template's data × the zone's median supplier €/MB (sponsor prices, before
+markup). Orange 50GB 6 Months is for Nomad Connect only.
 
 Lifecycle for the demo: **Italy 50GB is a Draft** (never sold, created 12 days ago); **Orange 50GB is
 Retired** (no new sales, hidden from resellers; its 14 live packages keep working and renewing); the rest are
 **Available**.
 
-| Template | Supplier ID | Sponsor | Zone | Data | Valid | Recurring | Hold (default markup) | Status | Live packages |
+| Template | Supplier ID | Sponsor | Zone | Data | Valid | Recurring | Typical package (supplier cost) | Status | Live packages |
 |---|---|---|---|---|---|---|---|---|---|
-| Italy | 1262510 | SP05 | Italy | 30 GB | 31 | Monthly x 7 | €99.23 calculated | Available | 43 (43 series running, 4 owners) |
-| Italy 5 months | 1262514 | SP05 | Italy | 10 GB | 31 | Monthly x 5 | €33.08 calculated (Cost €45 stored, informational) | Available | 47 |
-| Italy 50GB | 1262531 | SP05 | Italy | 50 GB | 31 | Monthly, until stopped | €165.38 calculated | **Draft** | 0 |
-| Italy 2 months | 1262517 | SP05 | Italy | 20 GB | 65 | - | €66.15 calculated | Available | 38 |
-| ENIGMA_PLAN | 1262502 | SP05 | ENIGMA_LZ | 10 GB | 31 | Monthly, until stopped | €128 override | Available | 59 |
-| 6 months Cesare | 1262505 | SP05 | ENIGMA_LZ | 20 GB | 31 | Monthly x 6 | €256 override | Available | 76 |
-| Schede Spicce 6 mesi | 1262508 | SP05 | ENIGMA_LZ | 5 GB | 31 | Monthly x 6 | €64 override | Available | 47 |
-| Orange 50GB | 1262522 | SP06 | Orange | 50 GB | 31 | Monthly, until stopped | €320 override; Atlas Mobile's overrun story | **Retired** | 14 |
-| Orange Spiccia | 1262520 | SP06 | Orange | 10 GB | 31 | Monthly, until stopped | €128 override | Available | 42 |
-| Orange 50GB 6 Months | 1262527 | SP06 | Orange | 50 GB | 31 | Monthly x 6 | €320 override; Nomad Connect only | Available | 2 |
+| Italy | 1262510 | SP05 | Italy | 30 GB | 31 | Monthly x 7 | €21.66 | Available | 43 (43 series running, 4 owners) |
+| Italy 5 months | 1262514 | SP05 | Italy | 10 GB | 31 | Monthly x 5 | €7.22 (Cost €45 stored, informational) | Available | 47 |
+| Italy 50GB | 1262531 | SP05 | Italy | 50 GB | 31 | Monthly, until stopped | €36.10 | **Draft** | 0 |
+| Italy 2 months | 1262517 | SP05 | Italy | 20 GB | 65 | - | €14.44 | Available | 38 |
+| ENIGMA_PLAN | 1262502 | SP05 | ENIGMA_LZ | 10 GB | 31 | Monthly, until stopped | €18.23 | Available | 59 |
+| 6 months Cesare | 1262505 | SP05 | ENIGMA_LZ | 20 GB | 31 | Monthly x 6 | €36.45 | Available | 76 |
+| Schede Spicce 6 mesi | 1262508 | SP05 | ENIGMA_LZ | 5 GB | 31 | Monthly x 6 | €9.11 | Available | 47 |
+| Orange 50GB | 1262522 | SP06 | Orange | 50 GB | 31 | Monthly, until stopped | €78.54; Atlas Mobile's eSIM that ran its credit out | **Retired** | 14 |
+| Orange Spiccia | 1262520 | SP06 | Orange | 10 GB | 31 | Monthly, until stopped | €15.71 | Available | 42 |
+| Orange 50GB 6 Months | 1262527 | SP06 | Orange | 50 GB | 31 | Monthly x 6 | €78.54; Nomad Connect only | Available | 2 |
 
 Italy only: destination list "Italy" (read only, preserved on edit). Italy's estimate (one eSIM, 7 packages, all
 data on the typical network €0.000705/MB, default markup): revenue €189.50, Yesim cost €151.60, profit
 €37.90.
 
 **Recurring series.** An eSIM on a recurring template carries a series (`renewals`): one package per month,
-contiguous, each with its own order (`new_esim`, then `renewal`) and hold; packages before the 90-day window
-aren't kept but still count ("Month 4 of 7"). About 620 series: ~330 running (next renewal date shown), ~90
-finished, ~200 stopped. Lanka Roam has a renewal **awaiting funds** (Italy 5 months, month 3 of 5, due today).
+contiguous, each with its own order (`new_esim`, then `renewal`) carrying its expected cost; packages before
+the 90-day window aren't kept but still count ("Month 4 of 7"). About 620 series: ~330 running (next renewal date shown), ~90
+finished, ~200 stopped. Lanka Roam has a renewal created today that hasn't started (Italy 5 months, month 3 of
+5, pending first use). Atlas Mobile's Orange 50GB series is **paused** while its wallet is stopped (template
+detail counts it under "Paused: no credit"); it proceeds by itself after a top-up.
 No template has its renewals paused at seed time ("Renewals: paused" is a demo action, with a reason).
 
 Reseller templates (My package templates): 2–3 per active reseller, e.g. "Rome season" on Italy 5 months
@@ -126,14 +131,17 @@ All names are fictional.
 
 ## 4. Resellers
 
-| # | Company | Markup | Discount | Status | Wallet story |
+| # | Company | Markup | Discount | Status | Wallet story (credit on the day of seeding) |
 |---|---|---|---|---|---|
-| 1 | Lanka Roam Travels | 25% | 5% (reseller) + 10% on 3GB Italy | active | Money committed to running packages: available **€0.40**, 1 renewal awaiting funds (Italy 5 months, month 3 of 5, today), 1 new eSIM blocked until funded (Italy 2 months, yesterday). A sale now is blocked until a top-up; the **demo reseller** |
-| 2 | Blue Horizon Tours | 15% | — | active | Large balance, most eSIMs |
-| 3 | Nomad Connect | 22% | 8% (reseller) | active | Low balance → low-wallet alert |
-| 4 | Coral Bay Holidays | 18% | — | active | **Zero balance**, a pending top-up request |
-| 5 | Atlas Mobile Partners | 20% | 3% on Enigma No Hotspot | active | **Outstanding amount** (about €14) → selling refused |
-| 6 | Sunset Trails | 24% | — | **suspended** | Frozen activity |
+| 1 | Lanka Roam Travels | 25% | 5% (reseller) + 10% on 3GB Italy | active | **Critical**: credit about 6% of its last top-up (about €49 of €817), less than a day left at current usage. Can still sell; a renewal created today (Italy 5 months, month 3 of 5) and a new eSIM sold yesterday (Italy 2 months, not installed) are ordinary packages that haven't started. The **demo reseller** |
+| 2 | Blue Horizon Tours | 15% | — | active | **OK**: credit **€1,240**, most eSIMs (about 15 days left) |
+| 3 | Nomad Connect | 22% | 8% (reseller) | active | **Low**: credit about 18% of its last top-up (about €68 of €376) → `credit_low` alert |
+| 4 | Coral Bay Holidays | 18% | — | active | **OK**: credit **€120**, almost no recent usage |
+| 5 | Atlas Mobile Partners | 20% | 3% on Enigma No Hotspot | active | **Stopped**: credit €0 since 3 days ago (a heavy Orange 50GB eSIM on an expensive network ran it out), **€14.40 outstanding**; that eSIM shows "Stopped: no credit", its series is paused, new sales are refused (`409 NO_CREDIT`). Pending top-up `t-pending-r5` (€400): approving it pays the €14.40 first and resumes everything. Demo user `pradeep` |
+| 6 | Sunset Trails | 24% | — | **suspended** | Frozen activity; credit **€85**, OK |
+
+House wallet (direct sales): credit **€2,480**, OK; it follows the same stop rule. Credit settings: stop
+threshold €0, Low at 25% and Critical at 10% of the last top-up.
 
 Default markup for new resellers (setting): 25%. Retail markup for direct sales: 25%. Every markup in the demo is at most 25%.
 
@@ -151,25 +159,25 @@ Default markup for new resellers (setting): 25%. Retail markup for direct sales:
 |---|---|
 | eSIMs | ~690 (576 SP05, 111 SP06) with ~1,310 packages in 90 days, ~890 of them monthly renewals (about 950–1,150 GB and €1,000–1,400 Yesim cost a week on final days). Owners: 16 **direct** (house wallet), the rest on resellers (#2 290, #1 237, #3 125; #4–#6 a handful, none sold by #6 in the last 30 days). Statuses: mostly ACTIVE; 5 SUSPENDED by reseller, 3 by admin, 1 by rule; 2 END_OF_LIFE; 1 INACTIVE |
 | Install status | not installed, downloaded, installed, enabled, disabled, and **one raw unknown value** (`"Pending-Download-Retry"`) |
-| Plans on eSIMs | 1–4 per eSIM; every state present: awaiting funds, blocked: no funds, blocked: hold used up, blocked by admin, pending first use, active, expired, ended |
+| Plans on eSIMs | 1–4 per eSIM; every state present: stopped: no credit (Atlas Mobile's Orange 50GB eSIM), blocked by admin (one Blue Horizon package), pending first use, active, expired, ended |
 | Install details | Realistic activation code, SM-DP+ address, LPA string per eSIM; ICCIDs `8937204016…` style (19–20 digits, fake) |
 | PIN/PUK | Generated on reveal (deterministic per eSIM), never stored in the snapshot; each reveal writes an audit entry |
 | Customers | ~60 (≈20 direct), names/emails/phones fictional |
-| Where data is used | A long tail: ~70 countries and ~155 priced networks (only networks with a price in the list). Each template has a destination mix (seed `PLAN_MIX`, `OPERATOR_MIX`): the Italy templates on Iliad, Vodafone, Wind and a little TIM; ENIGMA_PLAN, 6 months Cesare and Schede Spicce mostly Italy and Spain (Movistar, Orange, Vodafone), Cesare also Morocco (Maroc Telecom); the Orange templates mostly the UAE (DU, Etisalat) and Thailand (AIS, DTAC, True); a traveller's typical day stays under ~600 MB even on a 50 GB template; the rest is spread thinly over cheap networks (≤ €4/GB, cheapest first). Italy, Spain, UAE, Thailand and Morocco carry 60–72% of the data (Italy's 30 GB template raised it); by revenue Morocco, Italy, UAE, Spain, Thailand lead. About a third of regional trips cross 2–3 countries (`legs` on the package, e.g. Italy → France → Spain). Shape checked by tests |
-| Usage | 90 days, per plan per day per network (bytes). Yesterday's and today's charges **Estimated**; earlier **Final**; one day 3 days ago for reseller 2 still **Estimated** (late report) with a `usage_rating_late` alert. Estimated days are priced at the **highest network price in the plan's zone**, final days at the network's own price (`zoneMaxCost` / `costAt` in `lib/demo/rating.ts`), so today looks high until the nightly report |
-| Usage charges | One per hold per day, per-network lines with Yesim cost, markup, discount, price (admin view) |
-| Wallets | 6 reseller wallets + **house wallet**; balance, reserved, available, outstanding consistent with the holds (invariant checked by a test) |
-| Ledger | Every type: `topup`, `usage_charge`, `usage_reprice` (one), `outstanding_recovery`, `adjustment`, `deposit` (house wallet) |
-| Holds | waiting (in queue order), active, exhausted, ending, settled, released, cancelled |
-| Top-up requests | pending (reseller 4, reseller 1), approved (with receipts), rejected (with a note), cancelled |
-| Orders | ~150, incl. failed (hold released), one **Being verified** (`needs_check`), awaiting funds, cancelled |
-| Alerts | Every type, built from the data: 80% on a plan really at 80–99%; 100% on the eSIM the rule suspended (its plan used all its data); low wallet for each active reseller below €50 available; outstanding amount (Atlas); order being verified; late report (Blue Horizon, 3 days ago); house wallet low (the last time the ledger went below €500, resolved by the deposit that lifted it); low stock (the day before delivery STOCK-2026-04, 17 free); daily sale limit and unpriced network (resolved); price list v14 (acknowledged) |
+| Where data is used | A long tail: ~70 countries and ~155 priced networks (only networks with a price in the list). Each template has a destination mix (seed `PLAN_MIX`, `OPERATOR_MIX`): the Italy templates on Iliad, Vodafone, Wind and a little TIM; ENIGMA_PLAN, 6 months Cesare and Schede Spicce mostly Italy and Spain (Movistar, Orange, Vodafone), Cesare also Morocco (Maroc Telecom); the Orange templates mostly the UAE (DU, Etisalat) and Thailand (AIS, DTAC, True); a traveller's typical day stays under ~600 MB even on a 50 GB template; the rest is spread thinly over cheap networks (≤ €4/GB, cheapest first). Italy, Spain, UAE, Thailand and Morocco carry 60–72% of the data (Italy's 30 GB template raised it); by revenue Italy, Morocco, UAE and Spain lead, then Panama (the r5 overrun on the Orange zone's dearest network) and Thailand. About a third of regional trips cross 2–3 countries (`legs` on the package, e.g. Italy → France → Spain). One Nomad Connect eSIM labelled **Hotspot** uses about 2.2 GB a day for three weeks in the UAE on Orange 50GB 6 Months, about 3.5× that template's median: the dashboard's Top eSIMs marks it **Unusual** (Settings default 3×). Shape checked by tests |
+| Usage | 90 days, per plan per day per network (bytes). Yesterday's and today's charges **Estimated**; earlier **Final**; one day 3 days ago for reseller 2 still **Estimated** (late report) with a `usage_rating_late` alert. Estimated days are priced provisionally at the **eSIM's last known network** (the network "Last seen" shows) when it's in the template's zone, otherwise at the **zone's median price**; final days at the network's own price (`provisionalCost` / `costAt` in `lib/demo/rating.ts`). Estimated days cost about what final days cost per GB (no worst-case spikes); nothing is ever priced at the zone's most expensive network unless the eSIM really used it |
+| Usage charges | One per package per day, per-network lines with Yesim cost, markup, discount, price (admin view). Taken from the wallet's credit; the ledger keeps one total per wallet per day and the transactions list shows it per eSIM per day (`lib/api/wallets.demo.ts`, from the same rated lines, so they add up to the cent) |
+| Wallets | 6 reseller wallets + **house wallet**: prepaid credit, `outstanding`, `stoppedAt`; one Low, one Critical, one Stopped, the rest OK (§4). Built by walking each wallet's days with the credit rules: top-ups every 10–12 days, usage taken from the credit, a stop at the threshold, outstanding usage after it (invariants checked by a test) |
+| Ledger | Seeded: `topup`, `deposit` (house wallet), `usage_charge` (per wallet per day), `usage_outstanding` (one: Atlas Mobile's usage after the stop). Actions add `adjustment`, `outstanding_recovery` (a top-up paying the outstanding amount) and `usage_reprice` |
+| Credit events | One stop (Atlas Mobile, 3 days ago, its one live eSIM); stops and resumes from actions are added here, to the eSIM activity and to the audit log (`wallet.credit_stopped`, `wallet.credit_resumed`) |
+| Top-up requests | pending (`t-pending-r5`, Atlas Mobile, €400), approved (with receipts), rejected (Nomad Connect, with a note), cancelled (Lanka Roam) |
+| Orders | One per package, each with its `expectedCost`: mostly completed, a few failed (nothing charged), one **Being verified** (`needs_check`), two cancelled |
+| Alerts | Every type, built from the data: 80% on a plan really at 80–99%; 100% on the eSIM the rule suspended (its plan used all its data); credit critical (Lanka Roam), credit low (Nomad Connect), credit stopped and outstanding amount (Atlas Mobile); order being verified; late report (Blue Horizon, 3 days ago); low stock (the day before delivery STOCK-2026-04, 17 free); daily sale limit and unpriced network (resolved); price list v14 (acknowledged) |
 | Alert rules | 80% notify, 100% auto-suspend (admin) |
-| Notifications | ~15 per demo user, some unread |
+| Notifications | ~15 per demo user, some unread. Credit: admins get Credit critical (Lanka Roam), Credit low (Nomad Connect), Stopped: no credit (Atlas Mobile) and Atlas Mobile's top-up request; the resellers get their own (`amaya` Credit critical, `rehan` Credit low, `pradeep` "Your eSIMs are stopped: no credit") |
 | Audit log | Built from the data: every user's last sign-in plus daily ones for our team, the Ishara lock-out, every sale and added plan, top-up decisions, markup changes and discounts with before/after, price list versions, assistant disabled, reseller suspended, PIN/PUK reveal; IPs from the documentation ranges (203.0.113.x our team, 198.51.100.x resellers) |
 | Inventory | Free = 57 today (about 3–4 days of stock at the last 30 days' sales, the same pace as the Inventory page, so the dashboard shows it amber); going back, free = 57 + new eSIMs sold since − deliveries since. Two deliveries (STOCK-2026-03, STOCK-2026-04) sized so stock went below the warning (20) only once, the day the low-stock alert reports |
 | Documents | Monthly statements per reseller for 3 months, top-up receipts, direct-sale invoices; sequential numbers per type and year (e.g. `ST-2026-0007`) |
-| Yesim connection | Status OK, reseller B2B_ENIGMA, sponsor SP05, network profile SP05_YESEN01, writes shown as disabled (read only), daily sale limit 50 (12 used today), total cap 500 (183 used); jobs derived from the clock (usage meter every 15 min, funding queue 5 min, order reconcile 10 min, nightly re-pricing 02:00, catalogue 03:00, price list every 6 h); "Sync now" records a run; latest notifications from recent eSIM activity; the balance check uses the same figures as Profit → Reconciliation |
+| Yesim connection | Status OK, reseller B2B_ENIGMA, sponsor SP05, network profile SP05_YESEN01, writes shown as disabled (read only), daily sale limit 50 (12 used today), total cap 500 (183 used); jobs derived from the clock (usage meter every 15 min, credit control 5 min, order reconcile 10 min, nightly re-pricing 02:00, catalogue 03:00, price list every 6 h); "Sync now" records a run; latest notifications from recent eSIM activity; the balance check uses the same figures as Profit → Reconciliation |
 
 ### 5.1 Financial data (spec 8.32)
 
@@ -195,27 +203,28 @@ Default markup for new resellers (setting): 25%. Retail markup for direct sales:
 
 | Action | Effect in the demo store |
 |---|---|
-| Sell eSIM (enough funds) | New eSIM + order `completed` + package + active hold; available balance drops |
-| Sell eSIM (not enough) | Only "On first use" allowed; eSIM + package `blocked`, hold `waiting` |
-| Add plan (not enough) | Order `awaiting_funds`, hold `waiting`, nothing else |
-| Sell with outstanding | `ApiError 409 OUTSTANDING_BALANCE` |
+| Sell eSIM / Add plan | New eSIM (or package) + order `completed` with its expected cost; nothing is reserved or charged at sale time, the credit only moves as usage is charged |
+| Sell or add a package while stopped | `ApiError 409 NO_CREDIT` (credit ≤ stop threshold or an outstanding amount), with "Request top-up" |
+| Usage charge (`chargeUsage`) | Taken from the credit (`usage_charge`); the part the credit can't cover, or usage while stopped, is `usage_outstanding`; reaching the threshold stops the wallet (running packages "Stopped: no credit", renewals paused), credit alert sent once per level |
 | Sell over daily limit | `ApiError 429` (demo daily limit is 50, so in practice only through the "Simulate supplier result" switch) |
 | Sell "being verified" / "failed" | Demo-only switch in the confirm step (visible in demo mode only, e.g. "Simulate supplier result") to show all outcomes |
-| Approve top-up | Ledger `topup`, outstanding recovered first, receipt created, **funding queue run** (oldest first, skip ahead), waiting plans unblock, notifications |
+| Approve top-up | Ledger `topup`, the outstanding amount paid first (`outstanding_recovery`), receipt created; above the stop threshold with nothing outstanding the wallet resumes (credit event, eSIM activity, audit `wallet.credit_resumed`), credit alerts resolved, notifications |
 | Reject top-up | Status rejected with reason |
 | Suspend / reactivate eSIM | Status + `suspendedBy`; reseller can't lift admin suspensions (`ApiError 403`) |
-| Change markup | Reseller markup updated; a markup-history entry effective from the moment of saving (usage before it keeps the old markup; holds aren't resized); audit entry |
+| Change markup | Reseller markup updated; a markup-history entry effective from the moment of saving (usage before it keeps the old markup); audit entry |
 | Change or end a discount | The old discount ends at the moment of saving (end time kept), the new one applies from then |
-| Change settings | Retail markup change adds a "house" markup-history entry effective from the save; watermark switches apply to the next PDF |
+| Change settings | A new stop threshold stops or resumes wallets at once (`applyStopThreshold`); Low / Critical percentages change the credit status; retail markup change adds a "house" markup-history entry effective from the save; watermark switches apply to the next PDF |
 | Assistant toggles | Grants updated; switching to that assistant shows the new navigation |
-| Manual adjustment | Ledger row; never below reserved (`409 INSUFFICIENT_AVAILABLE`) |
-| End of life | Status `END_OF_LIFE`, plans ended, holds settled; further status changes `409 END_OF_LIFE_FINAL` |
+| Manual adjustment | Ledger `adjustment`. A credit works like a top-up (pays outstanding first, may resume); a debit can't take the credit below zero (`409 INSUFFICIENT_CREDIT`) and stops the wallet at the threshold |
+| End of life | Status `END_OF_LIFE`, plans ended; further status changes `409 END_OF_LIFE_FINAL` |
 
 ## 7. Tests on the seed
 
-- Wallet invariants: `available = balance − reserved`, all ≥ 0, `outstanding ≥ 0`.
+- Wallet invariants: credit = the sum of the wallet's ledger rows except `usage_outstanding` (outstanding usage
+  moves nothing); outstanding = `usage_outstanding` − `outstanding_recovery`; credit and outstanding never
+  negative. Credit stories: r1 Critical, r3 Low, r5 Stopped with €14.40 outstanding.
 - Rating (`rating.test.ts`, `finance.test.ts`): every line follows the formula with that day's rates; ledgers,
-  holds, statements and the profit report equal the rated charges to the cent; the waterfall closes; the
+  credit, statements and the profit report equal the rated charges to the cent; the waterfall closes; the
   simulator and the price breakdown agree; resellers never receive cost or markup; no markup applies before
   it was set.
 - Every price = cost × (1 + markup) × (1 − discount), most specific discount wins; unpriced networks never

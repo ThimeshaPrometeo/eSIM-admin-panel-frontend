@@ -15,9 +15,11 @@ import { forEachBookedLine } from "@/lib/demo/booked";
 import { forEachPackageDay, round2, type RatedLine } from "@/lib/demo/rating";
 import { read, write } from "@/lib/demo/run";
 import { supplierBalance } from "@/lib/demo/supplier";
+import { applyStopThreshold } from "@/lib/demo/billing";
+import { usageDay } from "@/lib/demo/derive";
 import { audit, authorize, requireRole, type Caller } from "@/lib/demo/session";
 import { isPriced } from "@/lib/platform/coverage";
-import { addDays, dateInZone, formatDate } from "@/lib/platform/dates";
+import { addDays, formatDate } from "@/lib/platform/dates";
 import { money } from "@/lib/platform/money";
 import { bucketOf, bucketsIn, type Period } from "@/lib/platform/period";
 import type {
@@ -71,7 +73,7 @@ function allInvoices(s: DState): InvoiceSummary[] {
   const docs: Omit<InvoiceSummary, "number">[] = [];
   for (const m of statementMonths(s)) {
     for (const r of s.resellers) {
-      const usage = s.ledger.filter((l) => l.walletId === `w-${r.id}` && l.type === "usage_charge" && l.reference.slice(3, 10) === m).reduce((a, l) => a - l.amount, 0);
+      const usage = s.ledger.filter((l) => l.walletId === `w-${r.id}` && (l.type === "usage_charge" || l.type === "usage_outstanding") && l.reference.slice(3, 10) === m).reduce((a, l) => a - l.amount, 0);
       if (usage <= 0 && !s.topups.some((t) => t.resellerId === r.id && t.status === "approved" && t.decidedAt?.slice(0, 7) === m)) continue;
       const issued = addDays(monthEnd(m), 1);
       docs.push({ id: `st-${r.id}-${m}`, kind: "statement", title: `Statement, ${monthLabel(m)}`, resellerId: r.id, resellerName: r.companyName, period: m, amount: money(usage), issuedAt: `${issued}T03:00:00.000Z` });
@@ -117,6 +119,7 @@ function chargeLine(s: DState, l: RatedLine, tenant: boolean, iccid: string): Ch
     revenue: tenant ? l.revenue : null,
     profit: tenant ? l.revenue - l.cost : null,
     estimated: l.estimated,
+    provisional: l.provisional?.basis ?? null,
     version: l.version,
   };
 }
@@ -129,14 +132,15 @@ const SETTING_LABEL: Record<string, string> = {
   defaultMarkupPercent: "Default markup (%)",
   retailMarkupPercent: "Retail markup (%)",
   spreadWarningRatio: "Price spread warning (×)",
-  waitingPlanCancelDays: "Cancel unfunded packages after (days)",
-  houseWalletLowThreshold: "House wallet warning (€)",
-  lowWalletThreshold: "Low wallet warning (€)",
+  creditStopThreshold: "Stop eSIMs at credit (€)",
+  creditLowPercent: "Credit low at (% of last top-up)",
+  creditCriticalPercent: "Credit critical at (% of last top-up)",
   lowStockThreshold: "Low stock warning (eSIMs)",
   supplierRunwayWarnDays: "Yesim balance runway warning (days)",
   supplierRunwayCriticalDays: "Yesim balance runway critical (days)",
   stockRunwayWarnDays: "Free eSIM runway warning (days)",
   stockRunwayCriticalDays: "Free eSIM runway critical (days)",
+  unusualUsageMultiple: "Unusual usage on the dashboard (× template median)",
   watermark: "PDF watermark",
   taxWording: "Tax wording",
   priceListUpdateMethod: "Price list updates",
@@ -394,7 +398,7 @@ export const demoFinance = {
       const c = authorize(["invoices", "resellers"]);
       const d = allInvoices(c.s).find((x) => x.id === id);
       if (!d || (!c.tenant && d.resellerId !== c.resellerId)) throw new ApiError(404, "NOT_FOUND");
-      const base = { ...d, usage: [], topups: [], releases: [], totals: { opening: 0, usage: 0, topups: 0, other: 0, closing: 0, releases: 0 }, taxWording: c.s.settings.taxWording, watermark: c.s.settings.watermark[d.kind], lines: [] as { label: string; amount: number }[] };
+      const base = { ...d, usage: [], topups: [], totals: { opening: 0, usage: 0, topups: 0, other: 0, closing: 0, outstanding: 0 }, taxWording: c.s.settings.taxWording, watermark: c.s.settings.watermark[d.kind], lines: [] as { label: string; amount: number }[] };
       if (d.kind === "statement" && d.resellerId && d.period) {
         const from = `${d.period}-01`;
         const to = monthEnd(d.period);
@@ -416,22 +420,17 @@ export const demoFinance = {
         const topups = c.s.topups
           .filter((t) => t.resellerId === d.resellerId && t.status === "approved" && t.decidedAt && t.decidedAt.slice(0, 10) >= from && t.decidedAt.slice(0, 10) <= to)
           .map((t) => ({ date: t.decidedAt!.slice(0, 10), reference: t.receiptNumber ?? t.paymentReference, amount: t.amount }));
-        const releases = c.s.holds
-          .filter((h) => h.walletId === `w-${d.resellerId}` && h.status === "settled" && h.amount > h.used)
-          .map((h) => {
-            const p = c.s.packages.find((x) => x.id === h.packageId)!;
-            return { date: (p.expiresAt ?? h.createdAt).slice(0, 10), planName: p.name, amount: round2(h.amount - h.used) };
-          })
-          .filter((r) => r.date >= from && r.date <= to);
-        // balances from the wallet ledger; holds are memo lines and never move the balance
-        const ledgerDay = (l: DState["ledger"][number]) => (l.type === "usage_charge" ? l.reference.slice(3) : dateInZone(new Date(l.createdAt)));
-        const moves = c.s.ledger.filter((l) => l.walletId === `w-${d.resellerId}` && l.type !== "hold" && l.type !== "hold_release");
+        // credit from the wallet ledger; outstanding usage (after a stop) is owed, not taken from the credit
+        const ledgerDay = (l: DState["ledger"][number]) => usageDay(l);
+        const rows = c.s.ledger.filter((l) => l.walletId === `w-${d.resellerId}`);
+        const moves = rows.filter((l) => l.type !== "usage_outstanding");
         const opening = round2(moves.filter((l) => ledgerDay(l) < from).at(-1)?.balanceAfter ?? 0);
         const closing = round2(moves.filter((l) => ledgerDay(l) <= to).at(-1)?.balanceAfter ?? 0);
-        const totals = { usage: round2(usage.reduce((a, u) => a + u.amount, 0)), topups: round2(topups.reduce((a, t) => a + t.amount, 0)), releases: round2(releases.reduce((a, r) => a + r.amount, 0)) };
-        // anything else that moved the balance (adjustments, recovered outstanding amounts)
-        const other = round2(closing - opening - totals.topups + totals.usage);
-        return { ...base, usage, topups, releases, totals: { ...totals, opening, other, closing } };
+        const outstanding = round2(-rows.filter((l) => l.type === "usage_outstanding" && ledgerDay(l) >= from && ledgerDay(l) <= to).reduce((a, l) => a + l.amount, 0));
+        const totals = { usage: round2(usage.reduce((a, u) => a + u.amount, 0)), topups: round2(topups.reduce((a, t) => a + t.amount, 0)), outstanding };
+        // anything else that moved the credit (adjustments, recovered outstanding amounts)
+        const other = round2(closing - opening - totals.topups + totals.usage - totals.outstanding);
+        return { ...base, usage, topups, totals: { ...totals, opening, other, closing } };
       }
       if (d.kind === "receipt") return { ...base, lines: [{ label: "Wallet top-up (bank transfer)", amount: Number(d.amount) }] };
       return { ...base, lines: [{ label: d.title.replace("Direct sale, ", "eSIM with "), amount: Number(d.amount) }] };
@@ -452,6 +451,11 @@ export const demoFinance = {
       const after = { ...st, ...input };
       if (after.supplierRunwayCriticalDays >= after.supplierRunwayWarnDays || after.stockRunwayCriticalDays >= after.stockRunwayWarnDays)
         throw new ApiError(400, "RUNWAY_THRESHOLDS", "The critical number of days must be below the warning.");
+      if (!(after.unusualUsageMultiple >= 1.5 && after.unusualUsageMultiple <= 20))
+        throw new ApiError(400, "UNUSUAL_MULTIPLE", "Unusual usage must be between 1.5 and 20 times the template's median.");
+      if (!(after.creditStopThreshold >= 0)) throw new ApiError(400, "CREDIT_THRESHOLDS", "The stop threshold can't be below €0.");
+      if (!(after.creditCriticalPercent > 0 && after.creditCriticalPercent < after.creditLowPercent && after.creditLowPercent <= 100))
+        throw new ApiError(400, "CREDIT_THRESHOLDS", "Critical must be above 0% and below Low; Low can be at most 100%.");
       // a new retail markup applies to usage from the moment it's saved; the history keeps the earlier rate
       if (input.retailMarkupPercent !== undefined && input.retailMarkupPercent !== st.retailMarkupPercent)
         c.s.markupHistory.push({
@@ -476,6 +480,8 @@ export const demoFinance = {
         (st as Record<string, unknown>)[key] = v;
       }
       if (changed.length) audit(c, "settings.updated", "settings", "tenant", `Settings changed: ${changed.join(", ")}`, null, diff);
+      // a new stop threshold stops (or resumes) wallets at once; new percentages re-check the credit alerts
+      if (changed.some((k) => k.startsWith("credit"))) applyStopThreshold(c.s, c.u.id);
       return settingsView(c);
     }),
 };
@@ -488,14 +494,15 @@ function settingsView(c: Caller): TenantSettings {
     defaultMarkupPercent: st.defaultMarkupPercent,
     retailMarkupPercent: st.retailMarkupPercent,
     spreadWarningRatio: st.spreadWarningRatio,
-    waitingPlanCancelDays: st.waitingPlanCancelDays,
-    houseWalletLowThreshold: st.houseWalletLowThreshold,
-    lowWalletThreshold: st.lowWalletThreshold,
+    creditStopThreshold: st.creditStopThreshold,
+    creditLowPercent: st.creditLowPercent,
+    creditCriticalPercent: st.creditCriticalPercent,
     lowStockThreshold: st.lowStockThreshold,
     supplierRunwayWarnDays: st.supplierRunwayWarnDays,
     supplierRunwayCriticalDays: st.supplierRunwayCriticalDays,
     stockRunwayWarnDays: st.stockRunwayWarnDays,
     stockRunwayCriticalDays: st.stockRunwayCriticalDays,
+    unusualUsageMultiple: st.unusualUsageMultiple,
     watermark: { ...st.watermark },
     taxWording: st.taxWording,
     priceListUpdateMethod: st.priceListUpdateMethod,
