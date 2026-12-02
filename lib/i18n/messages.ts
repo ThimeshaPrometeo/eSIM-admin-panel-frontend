@@ -10,6 +10,7 @@ import { COMMON_IT } from "./it-common";
 import { CREDIT_IT } from "./it-credit";
 import { DASHBOARD_IT } from "./it-dashboard";
 import { ESIMS_IT } from "./it-esims";
+import { NOTIFY_IT } from "./it-notify";
 import { PRODUCTS_IT } from "./it-products";
 import { RESELLERS_IT } from "./it-resellers";
 
@@ -20,6 +21,7 @@ export const SOURCES: Record<string, Record<string, string>> = {
   resellers: RESELLERS_IT,
   esims: ESIMS_IT,
   credit: CREDIT_IT,
+  notify: NOTIFY_IT,
 };
 
 export const IT: Record<string, string> = Object.assign({}, ...Object.values(SOURCES));

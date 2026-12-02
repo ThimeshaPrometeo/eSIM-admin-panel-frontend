@@ -71,9 +71,13 @@ open question and design the demo data around the most likely shape.
   - once a top-up (or an admin credit) brings the credit back **above the threshold** with nothing
     outstanding, **everything resumes automatically**: stopped packages continue and paused renewals proceed.
   - Each stop and resume appears in the **eSIM activity**, the **reseller's history** and the **audit log**.
-- **Credit alerts.** Status per wallet: **OK / Low / Critical / Stopped**. **Low** at **25%** of the last top-up
-  and **Critical** at **10%** (settings), **Stopped** at the stop threshold. Each level alerts the reseller (in
-  the app and by email) and the admins, once per level; recovering resolves the alerts. The reseller's dashboard
+- **Credit alerts.** Status per wallet: **OK / Low / Critical / Stopped**. **Low** and **Critical** are reached
+  when **any** of their conditions is: a % of the last top-up (defaults **25%** / **10%**), a fixed amount
+  (defaults **€50** / **€20**) or estimated days left (defaults **3** / **1**); each condition is optional
+  (updated 2026-12-02, 8.15a). **Stopped** at the stop threshold. Each level is notified **once** (email and
+  in-app) to the people and channels of the credit notification settings (8.15a: by default the reseller, their
+  assistants with wallet access and their extra addresses on every level, our admins on Critical and Stopped),
+  and **Resumed** when a top-up brings the credit back above the threshold; recovering resolves the alerts. The reseller's dashboard
   shows a banner when Low, Critical or Stopped; the admin's "Needs attention" shows **"Resellers with low
   credit"** and **"Resellers stopped: no credit"**; Reseller management has a **Credit alerts** tab (8.15).
 - **Direct sales: the house wallet** follows the same rule: when it runs out, direct-sale eSIMs stop and direct
@@ -187,7 +191,12 @@ proxy.ts
   different permission sets.
 - Resellers with different markups (15–40%) and some discounts (per reseller and per package template); their
   credit shows every status: one **Low**, one **Critical**, one **Stopped** (credit ran out, usage after the stop
-  outstanding, a pending top-up that resumes it), the rest OK; one suspended reseller.
+  outstanding, a pending top-up that resumes it), the rest OK; one suspended reseller. Nomad Connect ran out once
+  about three weeks ago (stopped in the evening, resumed by the next morning's top-up).
+- Credit notifications: the defaults; **Coral Bay** with overridden levels and Kasun (staff) on Low; **Lanka Roam**
+  with two extra addresses (one mistyped, so its emails bounce), its own alert at €150 and Ishara reading Low
+  in-app only; five weeks of sent notifications replayed from the ledger with the same rules (every level,
+  including Resumed and own alerts).
 - The account's 10 real package templates on its real zones (Italy, ENIGMA_LZ, and Orange for SP06), one Draft
   and one Retired, several recurring, the Italy zone with a large price spread
   (docs/demo-data.md).
@@ -763,22 +772,66 @@ zones).
 
 ### 8.15 Resellers (admin/staff)
 
-- Tabs **Resellers** and **Credit alerts** (`?tab=credit`, `&status=low|critical|stopped|ok`).
+- Tabs **Resellers** and **Credit alerts** (`?tab=credit`, `&status=low|critical|stopped|ok`). Credit alerts has
+  three views: **Credit levels** (the list below), **Notification settings** (`&view=settings`, 8.15a) and **Sent
+  notifications** (`&view=sent`, every reseller).
 - Resellers list: company, status, markup (admins only), discount, credit, credit status, outstanding, eSIM
   count, assistants count.
 - **Credit alerts** (added 2026-12-02): every reseller with credit (and any outstanding amount), last top-up
   (amount and date), "about N days left" (with the average daily usage), status **OK / Low / Critical /
   Stopped** (worst first), running eSIMs, and their pending top-up request with **"Approve €X"** (admins and
   staff with top-up rights; a confirmation says the outstanding amount is paid first and a stopped reseller
-  resumes). Filters: search, credit status. A row opens the wallet. Thresholds are in Settings (8.26).
+  resumes). Filters: search, credit status. A row opens the wallet. Low and Critical are set in Notification
+  settings (8.15a); the stop threshold in Settings (8.26).
 - Detail: credit, credit status and "about N days left" in the header, with the credit banner when Low, Critical
-  or Stopped. Tabs: Overview (stats, usage chart), eSIMs, Customers, Wallet and transactions, Discounts,
-  Assistants, Documents, Audit trail (includes each stop and resume).
+  or Stopped. Tabs: Overview (stats, usage chart), eSIMs, Customers, Wallet and transactions, **Credit alerts**
+  (8.15a: this reseller's overrides, what the reseller set, their sent notifications; `?tab=credit`), Pricing,
+  Discounts, Assistants, Documents, Audit trail (includes each stop and resume).
 - Actions: create reseller (company, contact, first user, markup from the settings default; created only in
   our platform, nothing is created at Yesim; the first user gets an invitation, see 8.24), edit, suspend,
   **change markup (admins only, audit-logged, applies from save)**, add credit (pays any outstanding amount
   first; resumes a stopped reseller once above the threshold).
 - Resellers never see the supplier's cost, any markup % (their own included) or other resellers' prices.
+
+### 8.15a Credit notifications (added 2026-12-02)
+
+Emails and in-app notifications about a wallet's credit, building on Credit alerts.
+
+- **Levels.** **Low** and **Critical**: reached when **any** ticked condition is: credit at or below a **% of the
+  last top-up** (defaults 25% / 10%), at or below a **fixed amount** (€50 / €20), or **estimated days left** at
+  or below N (3 / 1; credit above the stop threshold ÷ average daily usage of the last 7 days). Each condition is
+  optional; each Critical condition must be below the same Low one. **Stopped**: the credit is at the stop
+  threshold. **Resumed**: a top-up brings it back above. The same rules set each wallet's credit status, so the
+  status, the alerts and the emails always agree. A jump (OK → Critical) sends Critical only.
+- **Admin defaults:** Reseller management › Credit alerts › **Notification settings** (admins edit, staff see):
+  - the Low / Critical conditions;
+  - **recipients per level**: reseller owner (on), assistants with wallet access (on), extra addresses set by the
+    reseller (on), our admins and staff chosen by name (default: the admins on Critical and Stopped);
+  - **channels per level**: email, in-app;
+  - **frequency**: each level once when reached, nothing while it stays there; optional **reminder every N hours**
+    while Critical or Stopped (default off, 24 h); optional **daily summary** (08:00) for admins and staff instead
+    of individual emails (in-app stays immediate);
+  - **emails per level and language** (English default, Italian): subject and body with `{reseller}`, `{credit}`,
+    `{days_left}`, `{topup_link}`, `{stop_threshold}`; insert buttons, unknown-placeholder warning, **live preview**
+    with sample values and **"Send test email"** (demo: shown in a dialog with a toast; the API sends it to the
+    admin). An empty Italian email uses the English one.
+- **Per-reseller overrides** (reseller page › Credit alerts; admins edit, staff see): override the levels and/or
+  the recipients for that reseller (channels follow the defaults), **"Reset to defaults"** (confirm). Shows what
+  the reseller set themselves and that reseller's sent log.
+- **Reseller side:** Settings › **Notifications** gets tabs **Inbox**, **Credit alerts**, **Sent** for the reseller
+  and assistants with wallet access. The reseller and assistants who manage the wallet (wallet view + request
+  top-ups) can: add up to **5 extra email addresses**; set **one personal threshold** (credit at or below € or
+  days left at or below N; sent once to their own people, re-armed when the credit goes back above it); choose the
+  **email language**; choose **email / in-app per person and level** for their own users (only narrowing what the
+  admin allows). **The owner's Critical and Stopped emails can't be turned off.** Other assistants with wallet
+  access see it read only; assistants without wallet access see the inbox only.
+- **Sent notifications** log: time, level (Low, Critical, Stopped, Resumed, own alert, daily summary; "Reminder"
+  marked), recipients, channel, **delivery status** (Queued, Sending, Delivered, Read for in-app, Bounced, Failed;
+  a row shows its worst recipient). A row opens the message as sent and each recipient's status and error.
+  Filters: search, level, channel, delivery. Admins: all resellers (Credit alerts › Sent notifications) and per
+  reseller (reseller page); the reseller side: its own rows, never our admins' addresses.
+- The house wallet uses the defaults and goes to admins and staff only.
+- Backend: backlog BB-62 (settings API), BB-63 (email sending and delivery tracking), BB-64 (the notification job).
 
 ### 8.16 Customers
 
@@ -867,8 +920,9 @@ zones).
 - Company: name, currency (EUR, read only), time zone (default Asia/Colombo).
 - Pricing: default markup for new resellers, retail markup for direct sales, price spread warning threshold.
 - Credit (2026-12-02): **stop threshold** (€, default 0: at or below it a wallet's eSIMs stop and its sales are
-  blocked; applies at once when changed), **Low** at % of the last top-up (default 25), **Critical** at % of the
-  last top-up (default 10; must be above 0 and below Low). The same for the house wallet.
+  blocked; applies at once when changed). The same for the house wallet. Low and Critical (a % of the last
+  top-up, an amount or days left) and who is told are in Credit alerts › Notification settings (8.15a), linked
+  from here.
 - Stock: low-stock threshold.
 - Documents: watermark on/off per document type (statement, receipt, invoice, usage report, price list); tax
   wording text.
@@ -893,6 +947,8 @@ zones).
 ### 8.29 Notifications
 
 - List with the unread count in the bell; mark as read; links to the related item.
+- The reseller and assistants with wallet access also get **Credit alerts** (their own notification settings) and
+  **Sent** (what was sent to their people) tabs (`?tab=credit`, `?tab=sent`; 8.15a).
 
 ### 8.30 Profile and security
 

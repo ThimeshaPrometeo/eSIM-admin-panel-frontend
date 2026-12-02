@@ -118,3 +118,23 @@ export const ALERT_TYPE_LABEL: Record<
   outstanding_balance: "Outstanding amount",
   price_list_changed: "Price list changed",
 };
+
+/** Credit notification levels in the sent log (spec 8.15a). */
+export const NOTIFY_LEVEL_STATUS: Record<"low" | "critical" | "stopped" | "resumed" | "personal" | "summary", StatusInfo> = {
+  low: { label: "Low", tone: "warning" },
+  critical: { label: "Critical", tone: "danger" },
+  stopped: { label: "Stopped", tone: "danger" },
+  resumed: { label: "Resumed", tone: "positive" },
+  personal: { label: "Own alert", tone: "info" },
+  summary: { label: "Daily summary", tone: "neutral" },
+};
+
+/** Delivery of a notification. */
+export const DELIVERY_STATUS: Record<"queued" | "sent" | "delivered" | "read" | "bounced" | "failed", StatusInfo> = {
+  queued: { label: "Queued", tone: "neutral" },
+  sent: { label: "Sending", tone: "info" },
+  delivered: { label: "Delivered", tone: "positive" },
+  read: { label: "Read", tone: "positive" },
+  bounced: { label: "Bounced", tone: "danger" },
+  failed: { label: "Failed", tone: "danger" },
+};

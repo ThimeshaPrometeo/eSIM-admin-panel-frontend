@@ -137,8 +137,11 @@ proxy.ts
   usage is taken from the credit (`chargeUsage`); the credit never goes below €0. At the stop threshold
   (setting, default €0) every eSIM of the wallet stops, renewals pause and new sales are refused
   (`assertCanSell` → `409 NO_CREDIT`); later usage is `usage_outstanding`. A credit (`creditWallet`) pays the
-  outstanding amount first and resumes above the threshold. Status OK / Low / Critical / Stopped: Low at 25%
-  and Critical at 10% of the last top-up (`creditStatus`); "about N days left" = credit above the threshold ÷
+  outstanding amount first and resumes above the threshold. Status OK / Low / Critical / Stopped: Low and Critical
+  when **any** of their conditions is reached (% of the last top-up, an amount, days left; defaults 25% / €50 / 3 days
+  and 10% / €20 / 1 day; a reseller override first), the same rules as the credit notifications (`creditStatus`,
+  `classifyCredit` in `lib/platform/credit-notifications.ts`); notifications go out once per level from
+  `lib/demo/credit-notify.ts` (spec 8.15a); "about N days left" = credit above the threshold ÷
   the average daily usage charge of the last 7 days (`creditInfo`). Components only format these figures
   (`lib/platform/credit.ts`: `daysLeftText`, `daysLeftShort`, `creditTone`).
 - **Dates:** UTC ISO strings from the API; shown in the user's time zone (tenant default Asia/Colombo) with

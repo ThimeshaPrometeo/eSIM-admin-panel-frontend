@@ -448,14 +448,22 @@ export const demoFinance = {
       requireRole(c, "admin");
       const st = c.s.settings;
       const changed: string[] = [];
+      // Low and Critical % live in the credit notification rules (one place for both screens)
+      const { creditLowPercent, creditCriticalPercent, ...rest } = input;
+      const rules = c.s.creditNotify.rules;
+      const pctBefore = { creditLowPercent: rules.low.percent ?? 0, creditCriticalPercent: rules.critical.percent ?? 0 };
+      if (creditLowPercent !== undefined || creditCriticalPercent !== undefined) {
+        const low = creditLowPercent ?? rules.low.percent ?? 0;
+        const critical = creditCriticalPercent ?? rules.critical.percent ?? 0;
+        if (!(critical > 0 && critical < low && low <= 100)) throw new ApiError(400, "CREDIT_THRESHOLDS", "Critical must be above 0% and below Low; Low can be at most 100%.");
+      }
+      input = rest;
       const after = { ...st, ...input };
       if (after.supplierRunwayCriticalDays >= after.supplierRunwayWarnDays || after.stockRunwayCriticalDays >= after.stockRunwayWarnDays)
         throw new ApiError(400, "RUNWAY_THRESHOLDS", "The critical number of days must be below the warning.");
       if (!(after.unusualUsageMultiple >= 1.5 && after.unusualUsageMultiple <= 20))
         throw new ApiError(400, "UNUSUAL_MULTIPLE", "Unusual usage must be between 1.5 and 20 times the template's median.");
       if (!(after.creditStopThreshold >= 0)) throw new ApiError(400, "CREDIT_THRESHOLDS", "The stop threshold can't be below €0.");
-      if (!(after.creditCriticalPercent > 0 && after.creditCriticalPercent < after.creditLowPercent && after.creditLowPercent <= 100))
-        throw new ApiError(400, "CREDIT_THRESHOLDS", "Critical must be above 0% and below Low; Low can be at most 100%.");
       // a new retail markup applies to usage from the moment it's saved; the history keeps the earlier rate
       if (input.retailMarkupPercent !== undefined && input.retailMarkupPercent !== st.retailMarkupPercent)
         c.s.markupHistory.push({
@@ -479,6 +487,12 @@ export const demoFinance = {
         }
         (st as Record<string, unknown>)[key] = v;
       }
+      for (const [k, v, rule] of [["creditLowPercent", creditLowPercent, rules.low], ["creditCriticalPercent", creditCriticalPercent, rules.critical]] as const) {
+        if (v === undefined || v === pctBefore[k]) continue;
+        changed.push(k);
+        diff.push({ field: SETTING_LABEL[k] ?? k, before: String(pctBefore[k]), after: String(v) });
+        rule.percent = v;
+      }
       if (changed.length) audit(c, "settings.updated", "settings", "tenant", `Settings changed: ${changed.join(", ")}`, null, diff);
       // a new stop threshold stops (or resumes) wallets at once; new percentages re-check the credit alerts
       if (changed.some((k) => k.startsWith("credit"))) applyStopThreshold(c.s, c.u.id);
@@ -495,8 +509,8 @@ function settingsView(c: Caller): TenantSettings {
     retailMarkupPercent: st.retailMarkupPercent,
     spreadWarningRatio: st.spreadWarningRatio,
     creditStopThreshold: st.creditStopThreshold,
-    creditLowPercent: st.creditLowPercent,
-    creditCriticalPercent: st.creditCriticalPercent,
+    creditLowPercent: c.s.creditNotify.rules.low.percent ?? 0,
+    creditCriticalPercent: c.s.creditNotify.rules.critical.percent ?? 0,
     lowStockThreshold: st.lowStockThreshold,
     supplierRunwayWarnDays: st.supplierRunwayWarnDays,
     supplierRunwayCriticalDays: st.supplierRunwayCriticalDays,

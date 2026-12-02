@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -14,9 +15,11 @@ import { useAction } from "@/hooks/use-action";
 import { usePermission } from "@/hooks/use-permission";
 import { useResource } from "@/hooks/use-resource";
 import { financeApi } from "@/lib/api/finance";
+import { useI18n } from "@/lib/i18n";
 import type { TenantSettings } from "@/lib/platform/types";
 
-type Editable = Omit<TenantSettings, "timeZone" | "currency" | "mfaRequired">;
+/** Low and Critical are edited with the rest of the credit notifications (Reseller management › Credit alerts). */
+type Editable = Omit<TenantSettings, "timeZone" | "currency" | "mfaRequired" | "creditLowPercent" | "creditCriticalPercent">;
 const DOCS: { key: keyof TenantSettings["watermark"]; label: string }[] = [
   { key: "statement", label: "Monthly statements" },
   { key: "receipt", label: "Top-up receipts" },
@@ -39,7 +42,8 @@ export function SettingsClient() {
 }
 
 function SettingsForm({ initial, readOnly }: { initial: TenantSettings; readOnly: boolean }) {
-  const [v, setV] = useState<Editable>(() => ({ ...initial, watermark: { ...initial.watermark } }));
+  const { t } = useI18n();
+  const [v, setV] = useState<Editable>(() => pick(initial));
   const { run, pending } = useAction();
   const dirty = JSON.stringify(pick(v)) !== JSON.stringify(pick(initial));
   const num = (k: keyof Editable) => (x: string) => setV((s) => ({ ...s, [k]: x === "" ? 0 : Number(x) }));
@@ -74,12 +78,14 @@ function SettingsForm({ initial, readOnly }: { initial: TenantSettings; readOnly
             ]}
           />
         </Section>
-        <Section title="Credit" description="Each wallet is prepaid credit. At the stop threshold all of its eSIMs stop and new sales are blocked until a top-up; the house wallet (direct sales) follows the same rule. Alerts go to the reseller (in the app and by email) and to the admins.">
+        <Section title="Credit" description="Each wallet is prepaid credit. At the stop threshold all of its eSIMs stop and new sales are blocked until a top-up; the house wallet (direct sales) follows the same rule. Alerts go to the reseller (in the app and by email) and to the admins you choose.">
           <NumberField label="Stop eSIMs at credit of" prefix="€" value={v.creditStopThreshold} onChange={num("creditStopThreshold")} readOnly={readOnly} />
-          <div className="grid grid-cols-2 gap-3">
-            <NumberField label="Low at" suffix="% of last top-up" value={v.creditLowPercent} onChange={num("creditLowPercent")} readOnly={readOnly} />
-            <NumberField label="Critical at" suffix="% of last top-up" value={v.creditCriticalPercent} onChange={num("creditCriticalPercent")} readOnly={readOnly} />
-          </div>
+          <p className="text-small text-fg-2">
+            {t("Low and Critical (a share of the last top-up, an amount or days left), who is told and how: ")}
+            <Link href="/esim/resellers?tab=credit&view=settings" className="text-primary hover:underline">
+              {t("Credit alerts › Notification settings")}
+            </Link>
+          </p>
         </Section>
         <Section title="Stock" description="Free eSIMs in the supplier pool.">
           <NumberField label="Low stock warning below" suffix="eSIMs" value={v.lowStockThreshold} onChange={num("lowStockThreshold")} readOnly={readOnly} />
@@ -130,7 +136,7 @@ function SettingsForm({ initial, readOnly }: { initial: TenantSettings; readOnly
       {!readOnly ? (
         <div className="glass-bar sticky bottom-0 -mx-1 flex items-center justify-end gap-2 rounded-card border border-border px-4 py-3">
           <span className="mr-auto text-small text-fg-3">{dirty ? "Unsaved changes" : "All changes saved"}</span>
-          <Button variant="ghost" disabled={!dirty || pending} onClick={() => setV({ ...initial, watermark: { ...initial.watermark } })}>
+          <Button variant="ghost" disabled={!dirty || pending} onClick={() => setV(pick(initial))}>
             Discard
           </Button>
           <Button disabled={!dirty || pending} onClick={() => run(() => financeApi.updateSettings(pick(v)), { success: "Settings saved" })}>
@@ -148,8 +154,6 @@ function pick(s: Editable | TenantSettings): Editable {
     retailMarkupPercent: s.retailMarkupPercent,
     spreadWarningRatio: s.spreadWarningRatio,
     creditStopThreshold: s.creditStopThreshold,
-    creditLowPercent: s.creditLowPercent,
-    creditCriticalPercent: s.creditCriticalPercent,
     lowStockThreshold: s.lowStockThreshold,
     supplierRunwayWarnDays: s.supplierRunwayWarnDays,
     supplierRunwayCriticalDays: s.supplierRunwayCriticalDays,

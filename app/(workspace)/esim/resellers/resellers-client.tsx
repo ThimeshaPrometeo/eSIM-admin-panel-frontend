@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CreditAlertsTable } from "@/components/platform/credit-alerts-table";
+import { ViewSwitch } from "@/components/platform/credit-notify-fields";
+import { CreditNotifySettingsPanel } from "@/components/platform/credit-notify-settings";
+import { SentNotificationsTable } from "@/components/platform/sent-notifications";
 import { DataTable, type Column } from "@/components/platform/data-table";
 import { FilterSelect, SearchInput } from "@/components/platform/fields";
 import { PageHeader } from "@/components/platform/primitives";
@@ -23,11 +26,18 @@ import { creditTone, daysLeftShort } from "@/lib/platform/credit";
 import type { Reseller } from "@/lib/platform/types";
 
 const CREDIT_VALUES = ["ok", "low", "critical", "stopped"] as const;
+const CREDIT_VIEWS = [
+  ["levels", "Credit levels"],
+  ["settings", "Notification settings"],
+  ["sent", "Sent notifications"],
+] as const;
+type CreditView = (typeof CREDIT_VIEWS)[number][0];
 
 /**
  * Reseller management (spec 8.15): the resellers, and "Credit alerts" (every
  * reseller's credit and status). Markup is shown to admins (and staff
- * read-only), never to resellers. `?tab=credit&status=stopped` opens the tab.
+ * read-only), never to resellers. `?tab=credit&status=stopped` opens the tab;
+ * `&view=settings` its notification settings, `&view=sent` the sent log.
  */
 export function ResellersClient() {
   const router = useRouter();
@@ -36,12 +46,16 @@ export function ResellersClient() {
   const tab = params.get("tab") === "credit" ? "credit" : "list";
   const creditParam = params.get("status");
   const creditStatus = (CREDIT_VALUES as readonly string[]).includes(creditParam ?? "") ? (creditParam as CreditStatus) : null;
-  const go = (next: { tab?: string; status?: string | null }) => {
+  const viewParam = params.get("view");
+  const view: CreditView = viewParam === "settings" || viewParam === "sent" ? viewParam : "levels";
+  const go = (next: { tab?: string; status?: string | null; view?: CreditView }) => {
     const sp = new URLSearchParams();
     const tb = next.tab ?? tab;
     if (tb === "credit") sp.set("tab", "credit");
+    const vw = next.view ?? (next.tab ? "levels" : view);
+    if (tb === "credit" && vw !== "levels") sp.set("view", vw);
     const st = next.status === undefined ? creditStatus : next.status;
-    if (tb === "credit" && st) sp.set("status", st);
+    if (tb === "credit" && vw === "levels" && st) sp.set("status", st);
     router.replace(`${pathname}${sp.size ? `?${sp}` : ""}`, { scroll: false });
   };
   const { me, rules } = usePermission();
@@ -95,13 +109,20 @@ export function ResellersClient() {
           ) : null
         }
       />
-      <Tabs value={tab} onValueChange={(v) => go({ tab: v, status: null })}>
-        <TabsList>
-          <TabsTrigger value="list">Resellers</TabsTrigger>
-          <TabsTrigger value="credit">Credit alerts</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {tab === "credit" ? <CreditAlertsTable status={creditStatus} onStatus={(st) => go({ status: st })} /> : (
+      <div className="flex flex-wrap items-center gap-3">
+        <Tabs value={tab} onValueChange={(v) => go({ tab: v, status: null })}>
+          <TabsList>
+            <TabsTrigger value="list">Resellers</TabsTrigger>
+            <TabsTrigger value="credit">Credit alerts</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {tab === "credit" && rules.canSeeCreditNotifications(me) ? <ViewSwitch label="Credit alerts" value={view} onChange={(v) => go({ view: v, status: null })} options={CREDIT_VIEWS} className="self-center" /> : null}
+      </div>
+      {tab === "credit" && view === "settings" && rules.canSeeCreditNotifications(me) ? (
+        <CreditNotifySettingsPanel />
+      ) : tab === "credit" && view === "sent" && rules.canSeeCreditNotifications(me) ? (
+        <SentNotificationsTable showReseller />
+      ) : tab === "credit" ? <CreditAlertsTable status={creditStatus} onStatus={(st) => go({ status: st })} /> : (
       <DataTable
         rows={data}
         loading={loading}

@@ -12,6 +12,7 @@ import { effectivePermissions } from "@/lib/platform/permissions";
 import { esimDisplayName } from "@/lib/platform/esim-rules";
 import { NETWORK_BY_ID } from "./catalogue";
 import { lastKnownNetwork, packageOwner } from "./rating";
+import { classifyCredit, levelAmount, type CreditFigures, type LevelRules } from "@/lib/platform/credit-notifications";
 import type { DEsim, DLedger, DPackage, DState, DUser, DWallet } from "./model";
 
 // ------------------------------------------------------------------ credit
@@ -31,8 +32,7 @@ export function lastTopup(s: DState, w: DWallet): { amount: number; at: string }
 }
 
 /** Average daily usage charge over the last 7 full days (taken from credit or recorded as outstanding); "today" is the demo's day, like the dashboard. */
-export function avgDailySpend(s: DState, w: DWallet) {
-  const today = s.seededOn;
+export function avgDailySpend(s: DState, w: DWallet, today = s.seededOn) {
   const from = addDays(today, -7);
   let sum = 0;
   for (const l of s.ledger) {
@@ -48,18 +48,26 @@ export function isStopped(s: DState, w: DWallet) {
   return w.stoppedAt !== null || w.outstanding > 0 || w.balance <= s.settings.creditStopThreshold + 1e-9;
 }
 
-export function creditThresholds(s: DState, w: DWallet) {
-  const last = lastTopup(s, w)?.amount ?? 0;
-  return { low: (last * s.settings.creditLowPercent) / 100, critical: (last * s.settings.creditCriticalPercent) / 100, stop: s.settings.creditStopThreshold };
+/** The Low / Critical rules for a wallet: the reseller's override, else the defaults (the house wallet uses the defaults). */
+export function walletRules(s: DState, w: DWallet): LevelRules {
+  return (w.resellerId ? s.resellerNotify[w.resellerId]?.rules : null) ?? s.creditNotify.rules;
 }
 
-/** OK / Low / Critical against the last top-up; Stopped at the stop threshold. */
+/** What the credit rules look at, for this wallet now. */
+export function creditFigures(s: DState, w: DWallet): CreditFigures {
+  return { credit: w.balance, stopped: isStopped(s, w), lastTopup: lastTopup(s, w)?.amount ?? 0, avgDaily: avgDailySpend(s, w), stopThreshold: s.settings.creditStopThreshold };
+}
+
+/** The credit at which the wallet becomes Low / Critical (the highest of each level's conditions). */
+export function creditThresholds(s: DState, w: DWallet) {
+  const r = walletRules(s, w);
+  const f = creditFigures(s, w);
+  return { low: levelAmount(r.low, f), critical: levelAmount(r.critical, f), stop: s.settings.creditStopThreshold };
+}
+
+/** OK / Low / Critical when ANY condition of the level is reached (% of last top-up, amount, days left); Stopped at the stop threshold. */
 export function creditStatus(s: DState, w: DWallet): CreditStatus {
-  if (isStopped(s, w)) return "stopped";
-  const t = creditThresholds(s, w);
-  if (w.balance <= t.critical + 1e-9) return "critical";
-  if (w.balance <= t.low + 1e-9) return "low";
-  return "ok";
+  return classifyCredit(creditFigures(s, w), walletRules(s, w));
 }
 
 export function daysLeft(s: DState, w: DWallet) {

@@ -11,6 +11,7 @@ import type { PriceStats, ZoneNetworkRow } from "./zone-builder";
 import type { Grants, Level } from "./permission-matrix";
 import type { CreditStatus, EsimStatus, InstallStatus, OrderStatus, PlanState, SuspendedBy, TopupStatus } from "./status";
 import type { TopEsimStatus } from "./top-esims";
+import type { ChannelSet, CreditNotificationSettings, DeliveryStatus, LevelRules, LogLevel, NotifyLang, NotifyLevel, PersonalThreshold, RecipientKind, RecipientSet } from "./credit-notifications";
 
 export type { Grants, Level };
 export type Money = string;
@@ -1214,3 +1215,88 @@ export type MySecurity = {
 };
 
 export type TotpSetup = { secret: string; otpauthUri: string };
+
+// ---------------------------------------------------------------- credit notifications (spec 8.15a)
+
+export type {
+  ChannelSet,
+  CreditNotificationSettings,
+  DeliveryStatus,
+  LevelRule,
+  LevelRules,
+  LogLevel,
+  NotifyLang,
+  NotifyLevel,
+  PersonalThreshold,
+  RecipientKind,
+  RecipientSet,
+} from "./credit-notifications";
+
+/** An admin or staff member who can be chosen as a recipient. */
+export type StaffRecipient = { id: string; name: string; email: string; role: "admin" | "staff" };
+
+/** One of the reseller's people with their channel choices per level. */
+export type NotificationPerson = {
+  userId: string;
+  name: string;
+  email: string;
+  role: "reseller" | "assistant";
+  channels: Record<NotifyLevel, ChannelSet>;
+};
+
+/** A reseller's credit notifications: the rules and recipients in force, the admin's override, and the reseller's own extras. */
+export type ResellerCreditNotifications = {
+  resellerId: string;
+  resellerName: string;
+  /** The admin changed the rules or recipients for this reseller. */
+  overridden: { rules: boolean; recipients: boolean; at: string | null; by: string | null };
+  rules: LevelRules;
+  recipients: Record<NotifyLevel, RecipientSet>;
+  defaults: { rules: LevelRules; recipients: Record<NotifyLevel, RecipientSet> };
+  /** The channels the admin allows per level (a person can only narrow them). */
+  channels: Record<NotifyLevel, ChannelSet>;
+  extraEmails: string[];
+  personalThreshold: PersonalThreshold | null;
+  language: NotifyLang;
+  people: NotificationPerson[];
+  stopThreshold: Money;
+  /** The caller can change the reseller's own part (extra emails, personal threshold, channels). */
+  canEditOwn: boolean;
+};
+
+export type MyCreditNotificationsInput = {
+  extraEmails: string[];
+  personalThreshold: PersonalThreshold | null;
+  language: NotifyLang;
+  /** Per user, per level. */
+  userChannels: Record<string, Partial<Record<NotifyLevel, ChannelSet>>>;
+};
+
+/** One row of "Sent notifications": one notification on one channel. */
+export type SentNotification = {
+  id: string;
+  at: string;
+  walletId: string;
+  resellerId: string | null;
+  resellerName: string;
+  level: LogLevel;
+  reminder: boolean;
+  channel: "email" | "in_app";
+  language: NotifyLang;
+  subject: string;
+  body: string;
+  credit: Money;
+  status: DeliveryStatus;
+  recipients: { name: string | null; address: string; kind: RecipientKind; status: DeliveryStatus; error: string | null }[];
+};
+
+export type SentNotificationFilters = {
+  resellerId?: string | null;
+  level?: LogLevel | null;
+  channel?: "email" | "in_app" | null;
+  status?: DeliveryStatus | null;
+  q?: string;
+};
+
+export type TestEmail = { to: string; subject: string; body: string; language: NotifyLang };
+export type CreditNotificationSettingsView = CreditNotificationSettings & { staff: StaffRecipient[]; stopThreshold: Money };

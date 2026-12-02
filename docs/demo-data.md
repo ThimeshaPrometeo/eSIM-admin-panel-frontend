@@ -11,7 +11,7 @@ actions change it. Names of entities and fields follow the backend schema (`sche
 | Determinism | One seeded PRNG (mulberry32, fixed seed `20261119`). Dates are generated **relative to "today"** in Asia/Colombo so the demo always looks current; given the same day, the data is identical |
 | Network data | `scripts/build-networks.ts` (`pnpm build:networks`, output committed) turns the two CSVs in `docs/reference/` into `lib/demo/seed/catalogue.json`: 401 networks with operator, TADIGs, MCC-MNC, `costPerMb` (`null` when blank), 4G/5G/VoLTE, and the zones. The browser never parses CSV. Countries with at least one priced network: **172** (computed, e.g. for the sign-in page) |
 | Store | Plain in-memory object of tables (`users`, `resellers`, `esims`, `packages`, `orders`, `renewals`, `wallets`, `creditEvents`, `ledger`, `topups`, `usage`, ...). Demo `lib/api/*.demo.ts` functions read/write it, apply the caller's **scope** and **permissions** exactly like the backend, and return the backend response shapes |
-| Persistence | Whole store serialised to `localStorage` key `esim-demo:v<schemaVersion>` after each mutation (debounced). A schema version bump discards old data and reseeds. Current: **v24** (2026-12-02: prepaid credit replaces holds; wallets carry credit, `outstanding` and `stoppedAt`, stop and resume events in `creditEvents`, new ledger type `usage_outstanding`, orders carry `expectedCost`). Earlier: v21 (2026-11-26: template lifecycle, priority, destination list, template-wide renewal pause, zones built in the demo kept in `builtZones`) |
+| Persistence | Whole store serialised to `localStorage` key `esim-demo:v<schemaVersion>` after each mutation (debounced). A schema version bump discards old data and reseeds. Current: **v25** (2026-12-02: credit notifications: `creditNotify` defaults, `resellerNotify` overrides and the reseller's extras, `sentNotifications` log, wallets' `notifiedAt` / `personalAlerted`; Low/Critical % moved from settings into the notification rules). v24 (2026-12-02: prepaid credit replaces holds; wallets carry credit, `outstanding` and `stoppedAt`, stop and resume events in `creditEvents`, new ledger type `usage_outstanding`, orders carry `expectedCost`). Earlier: v21 (2026-11-26: template lifecycle, priority, destination list, template-wide renewal pause, zones built in the demo kept in `builtZones`) |
 | Reset | User menu → "Reset demo data" → confirm → reseed, keep the signed-in role |
 | Latency | Random 150–600 ms per call (seeded per call so it's not jumpy); configurable to 0 in tests |
 | Errors | Demo functions throw `ApiError` with the backend's codes (see §6) |
@@ -135,13 +135,26 @@ All names are fictional.
 |---|---|---|---|---|---|
 | 1 | Lanka Roam Travels | 25% | 5% (reseller) + 10% on 3GB Italy | active | **Critical**: credit about 6% of its last top-up (about €49 of €817), less than a day left at current usage. Can still sell; a renewal created today (Italy 5 months, month 3 of 5) and a new eSIM sold yesterday (Italy 2 months, not installed) are ordinary packages that haven't started. The **demo reseller** |
 | 2 | Blue Horizon Tours | 15% | — | active | **OK**: credit **€1,240**, most eSIMs (about 15 days left) |
-| 3 | Nomad Connect | 22% | 8% (reseller) | active | **Low**: credit about 18% of its last top-up (about €68 of €376) → `credit_low` alert |
+| 3 | Nomad Connect | 22% | 8% (reseller) | active | **Low**: credit about 18% of its last top-up (about €83 of €462), about a day and a half left → `credit_low` alert; ran out once about three weeks ago and resumed the next morning |
 | 4 | Coral Bay Holidays | 18% | — | active | **OK**: credit **€120**, almost no recent usage |
 | 5 | Atlas Mobile Partners | 20% | 3% on Enigma No Hotspot | active | **Stopped**: credit €0 since 3 days ago (a heavy Orange 50GB eSIM on an expensive network ran it out), **€14.40 outstanding**; that eSIM shows "Stopped: no credit", its series is paused, new sales are refused (`409 NO_CREDIT`). Pending top-up `t-pending-r5` (€400): approving it pays the €14.40 first and resumes everything. Demo user `pradeep` |
 | 6 | Sunset Trails | 24% | — | **suspended** | Frozen activity; credit **€85**, OK |
 
 House wallet (direct sales): credit **€2,480**, OK; it follows the same stop rule. Credit settings: stop
-threshold €0, Low at 25% and Critical at 10% of the last top-up.
+threshold €0; Low at 25% of the last top-up, €50 or 3 days left, Critical at 10%, €20 or 1 day left (any one is
+enough; Credit alerts › Notification settings).
+
+Nomad Connect ran out once about three weeks ago: that top-up was a little short, the wallet stopped at 23:50 with
+part of the day's usage outstanding, and the next morning's top-up paid it and resumed everything (stop and resume
+events, audit entries and notifications).
+
+**Credit notifications** (spec 8.15a): defaults (admins on Critical and Stopped; reminders and the daily summary
+off). **Coral Bay Holidays** has an override (Low at 30% / €100 / 5 days, Critical at 15% / €40 / 2 days; Kasun
+from support also gets Low). **Lanka Roam Travels** set two extra addresses (`accounts@lankaroam.example`, and
+`finance@lankaroam.exmaple`, mistyped, so its emails show **Bounced**), its own alert at €150, and Ishara (wallet
+access, requests top-ups) reads Low in the app only. The sent log covers the last five weeks: replayed from the
+ledger with the same rules (`replayCreditHistory`), so every Low, Critical, Stopped, Resumed and own alert matches
+the credit at that moment; in-app ones older than a day are read.
 
 Default markup for new resellers (setting): 25%. Retail markup for direct sales: 25%. Every markup in the demo is at most 25%.
 

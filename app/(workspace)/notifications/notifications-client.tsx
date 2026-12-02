@@ -2,9 +2,14 @@
 
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MyCreditNotifications } from "@/components/platform/reseller-credit-notify";
+import { SentNotificationsTable } from "@/components/platform/sent-notifications";
+import { usePermission } from "@/hooks/use-permission";
 import { GlassCard } from "@/components/platform/glass-card";
 import { EmptyState, PageHeader } from "@/components/platform/primitives";
 import { useAction } from "@/hooks/use-action";
@@ -13,25 +18,49 @@ import { notificationsApi } from "@/lib/api/notifications";
 import { formatDateTime, formatRelative } from "@/lib/platform/dates";
 import { cn } from "@/lib/utils";
 
-/** Notifications (spec 8.29): the list, mark as read, links to the related item. */
+/**
+ * Notifications (spec 8.29): the list, mark as read, links to the related
+ * item. The reseller side with wallet access also gets "Credit alerts" (their
+ * own notification settings, spec 8.15a) and "Sent" (what was sent to their
+ * people); `?tab=credit` / `?tab=sent` open them.
+ */
 export function NotificationsClient() {
   const { data, loading } = useResource(() => notificationsApi.listNotifications(), ["notifications"]);
   const { run, pending } = useAction();
+  const { me, rules } = usePermission();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const credit = rules.canSeeOwnCreditNotifications(me);
+  const tab = credit && (params.get("tab") === "credit" || params.get("tab") === "sent") ? params.get("tab")! : "inbox";
   const unread = (data ?? []).filter((n) => !n.read).length;
   return (
     <FitPage>
       <PageHeader
         title="Notifications"
-        description={unread ? `${unread} unread` : "You're all caught up."}
+        description={tab === "credit" ? "How you and your team hear about your credit." : tab === "sent" ? "Credit notifications sent to your team." : unread ? `${unread} unread` : "You're all caught up."}
         actions={
-          unread ? (
+          tab === "inbox" && unread ? (
             <Button variant="secondary" disabled={pending} onClick={() => run(() => notificationsApi.markAllNotificationsRead(), { success: "All notifications marked as read" })}>
               Mark all as read
             </Button>
           ) : null
         }
       />
+      {credit ? (
+        <Tabs value={tab} onValueChange={(v) => router.replace(v === "inbox" ? pathname : `${pathname}?tab=${v}`, { scroll: false })}>
+          <TabsList>
+            <TabsTrigger value="inbox">Inbox</TabsTrigger>
+            <TabsTrigger value="credit">Credit alerts</TabsTrigger>
+            <TabsTrigger value="sent">Sent</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      ) : null}
+      {tab === "sent" ? (
+        <SentNotificationsTable resellerSide />
+      ) : (
 <FitScroll>
+      {tab === "credit" ? <MyCreditNotifications /> : (
       <GlassCard padded={false}>
         {loading ? (
           <div className="flex flex-col gap-3 p-6">
@@ -72,7 +101,9 @@ export function NotificationsClient() {
           </ul>
         )}
       </GlassCard>
+      )}
       </FitScroll>
+      )}
     </FitPage>
   );
 }

@@ -13,6 +13,9 @@ import { BYTES } from "@/lib/platform/units";
 import { applyCostOverrides, CATALOGUE, zoneNetworks } from "./catalogue";
 import { forEachPackageDay, forgetLastNetworks, packageCharges } from "./rating";
 import { creditStatus, liveEsimsOf } from "./derive";
+import { levelReason } from "./billing";
+import { replayCreditHistory } from "./credit-notify";
+import { defaultNotificationSettings, defaultRecipients } from "@/lib/platform/credit-notifications";
 import { demoIp } from "./ip";
 import { periodDays } from "@/lib/platform/template-form";
 import type { DAlert, DAudit, DEsim, DLedger, DNotification, DOrder, DPackage, DPlan, DRenewal, DState, DTopup, DUsage, DUser } from "./model";
@@ -387,8 +390,6 @@ export function createSeed(now: Date = new Date()): DState {
     retailMarkupPercent: 25,
     spreadWarningRatio: 3,
     creditStopThreshold: 0,
-    creditLowPercent: 25,
-    creditCriticalPercent: 10,
     watermark: { statement: true, receipt: true, invoice: true, usage_report: true, price_list: true },
     priceListUpdateMethod: "sync" as "sync" | "csv_import",
     taxWording: "Prices exclude VAT. Telecommunication services supplied under the reverse charge where applicable.",
@@ -442,6 +443,33 @@ export function createSeed(now: Date = new Date()): DState {
     markupHistory,
     supplier: { deposits: [], reportedBalance: 0, reportedAt: now.toISOString(), tolerance: 5 },
     alerts: [],
+    creditNotify: defaultNotificationSettings(["u-admin"]),
+    resellerNotify: {
+      // Lanka Roam: two extra addresses (one mistyped, so its emails bounce), an early warning at €150,
+      // and Ishara (wallet access) reads Low in the app only
+      r1: {
+        rules: null,
+        recipients: null,
+        extraEmails: ["accounts@lankaroam.example", "finance@lankaroam.exmaple"],
+        personalThreshold: { kind: "amount", value: 150 },
+        language: "en",
+        userChannels: { "u-ishara": { low: { email: false, inApp: true } } },
+        overriddenAt: null,
+        overriddenBy: null,
+      },
+      // Coral Bay: seasonal, so earlier warnings (higher amounts, more days), and Kasun from support hears about Low too
+      r4: {
+        rules: { low: { percent: 30, amount: 100, days: 5 }, critical: { percent: 15, amount: 40, days: 2 } },
+        recipients: { ...defaultRecipients(["u-admin"]), low: { owner: true, assistants: true, extraEmails: true, staffUserIds: ["u-support"] } },
+        extraEmails: [],
+        personalThreshold: null,
+        language: "en",
+        userChannels: {},
+        overriddenAt: at(-20, 15, 5),
+        overriddenBy: "u-admin",
+      },
+    },
+    sentNotifications: [],
     alertRules: [
       { id: "rule-80", thresholdPercent: 80, action: "notify", enabled: true, createdAt: at(-200, 10), createdBy: "u-admin", updatedAt: at(-200, 10) },
       { id: "rule-100", thresholdPercent: 100, action: "auto_suspend", enabled: true, createdAt: at(-200, 10, 5), createdBy: "u-admin", updatedAt: at(-90, 15, 30) },
@@ -971,6 +999,18 @@ export function createSeed(now: Date = new Date()): DState {
     let amounts = windowSums.map((sum) => Math.ceil((sum * 1.02) / 10) * 10);
     // (a euro over each window, so the credit never touches zero between top-ups)
     if (lastFor(amounts) < 10) amounts = windowSums.map((sum) => (sum > 0 ? Math.ceil(sum) + 1 : 0));
+    // Nomad Connect ran out once, about three weeks ago: that top-up was a little short, the wallet stopped on
+    // the evening before the next one, which paid the outstanding usage first and resumed everything
+    if (w.id === "w-r3")
+      for (let k = amounts.length - 3; k > 0; k--) {
+        const [from, to] = windows[k]!;
+        const lastDay = charges[to - 1 + DAYS - 1] ?? 0;
+        if (lastDay <= 15) continue;
+        const before = amounts.slice(0, k).reduce((a, b) => a + b, 0) - charges.slice(0, from + DAYS - 1).reduce((a, b) => a + b, 0);
+        amounts[k] = Math.floor((windowSums[k]! - before - lastDay * 0.3) / 10) * 10;
+        amounts[k + 1] = Math.ceil((windowSums[k + 1]! * 1.02 + lastDay) / 10) * 10;
+        break;
+      }
     amounts[amounts.length - 1] = lastFor(amounts);
 
     // walk the days in order with the credit rules: usage is taken from the credit; at the stop threshold
@@ -1140,7 +1180,6 @@ export function createSeed(now: Date = new Date()): DState {
       const level = creditStatus(s, w);
       if (level === "ok") continue;
       const name = w.resellerId ? s.resellers.find((x) => x.id === w.resellerId)!.companyName : "House wallet";
-      const pct = level === "low" ? settings.creditLowPercent : settings.creditCriticalPercent;
       const stop = s.creditEvents.filter((e) => e.walletId === w.id && e.kind === "stopped").at(-1);
       s.alerts.push(
         alert({
@@ -1150,7 +1189,7 @@ export function createSeed(now: Date = new Date()): DState {
           detail:
             level === "stopped"
               ? `Credit reached €${settings.creditStopThreshold.toFixed(2)}. All eSIMs stopped and new sales are blocked until a top-up.`
-              : `Credit is €${w.balance.toFixed(2)}, below ${pct}% of the last top-up.`,
+              : `Credit is €${w.balance.toFixed(2)}: ${levelReason(s, w, level)}.`,
           resellerId: w.resellerId,
           walletId: w.id,
           href: w.kind === "house" ? `/esim/wallets/${w.id}` : "/esim/resellers?tab=credit",
@@ -1187,16 +1226,10 @@ export function createSeed(now: Date = new Date()): DState {
   s.notifications.push(
     notify("u-admin", "Top-up request from Atlas Mobile Partners", "€400.00 is waiting for approval. Their eSIMs are stopped: no credit.", "/esim/topup-requests", 120),
     notify("u-admin", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
-    notify("u-admin", "Credit low: Nomad Connect", `Credit is below ${settings.creditLowPercent}% of the last top-up. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 9),
-    notify("u-admin", "Credit critical: Lanka Roam Travels", `Credit is below ${settings.creditCriticalPercent}% of the last top-up. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 4),
     notify("u-admin", "Usage report is late", "Blue Horizon Tours: usage for 3 days ago is still estimated.", "/esim/transactions", 60 * 20, true),
-    notify("u-admin", "Stopped: no credit: Atlas Mobile Partners", `Their eSIMs are stopped and new sales blocked. €${s.wallets.find((w) => w.id === "w-r5")!.outstanding.toFixed(2)} of usage is outstanding. Emailed to the admins.`, "/esim/resellers?tab=credit", 60 * 24 * 3, true),
     notify("u-admin", "Stock running low", "23 free eSIMs left; the warning is at 20.", "/esim/inventory", 60 * 50, true),
     notify("u-support", "An order is being verified", "The supplier didn't confirm a 3GB Italy sale for Blue Horizon Tours.", "/esim/orders/o-verify", 50),
     notify("u-support", "eSIM suspended by a rule", "Data use reached 100% on an eSIM with auto-suspend.", "/esim/esims", 60 * 26, true),
-    notify("u-r1", "Credit critical", `Your credit is below ${settings.creditCriticalPercent}% of your last top-up. Your eSIMs stop when it runs out. We've emailed you too.`, "/esim/wallet", 60 * 4),
-    notify("u-r3", "Credit low", `Your credit is below ${settings.creditLowPercent}% of your last top-up. We've emailed you too.`, "/esim/wallet", 60 * 9),
-    notify("u-r5", "Your eSIMs are stopped: no credit", "Top up to resume them; the outstanding amount is taken first. We've emailed you too.", "/esim/wallet", 60 * 24 * 3),
     notify("u-r1", "Data use at 80%", `${esimDisplayName({ iccid: v.iccid, label: v.label, customerName: s.customers.find((c) => c.id === v.customerId)?.name })} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
     notify("u-r1", "Top-up approved", "Your top-up was added to your wallet.", "/esim/wallet", 60 * 24 * 12, true),
     notify("u-sahan", "Data use at 80%", `${esimDisplayName({ iccid: v.iccid, label: v.label, customerName: s.customers.find((c) => c.id === v.customerId)?.name })} has used 80% of its package.`, `/esim/esims/${v.id}`, 60 * 5),
@@ -1264,5 +1297,9 @@ export function createSeed(now: Date = new Date()): DState {
   for (const u of s.users) if (u.mfaEnrolled) u.mfaEnrolledAt = new Date(Date.parse(u.createdAt) + 3 * 86400000).toISOString();
 
   s.seq = seq;
+
+  // ---- credit notifications of the last five weeks: what the job sent at each change of level (same rules)
+  replayCreditHistory(s, at(-35, 0, 0), new Date(now.getTime() - 86400000).toISOString());
+  s.notifications.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return s;
 }

@@ -202,9 +202,10 @@ describe("credit alerts", () => {
     chargeUsage(s, w, { esimId: p.esimId, date: s.seededOn, amount: w.balance - 0.2 * last, estimated: false });
     expect(creditStatus(s, w)).toBe("low");
     expect(s.alerts[0]).toMatchObject({ type: "credit_low", walletId: w.id, status: "open" });
-    // the reseller and the admins hear about it (in-app; the backend also emails)
-    expect(s.notifications.some((n) => n.userId === "u-r2" && n.title === "Credit low")).toBe(true);
-    expect(s.notifications.some((n) => n.userId === "u-admin" && n.title.startsWith("Credit low"))).toBe(true);
+    // the reseller hears about it (in-app and email); admins only from Critical on (the default recipients)
+    expect(s.notifications.some((n) => n.userId === "u-r2" && n.title === "Credit low: Blue Horizon Tours")).toBe(true);
+    expect(s.sentNotifications[0]).toMatchObject({ walletId: w.id, level: "low" });
+    expect(s.notifications.some((n) => n.userId === "u-admin" && n.title.startsWith("Credit low: Blue"))).toBe(false);
     const n = notes();
     chargeUsage(s, w, { esimId: p.esimId, date: s.seededOn, amount: 0.01 * last, estimated: false });
     expect(notes()).toBe(n); // still Low: no second alert

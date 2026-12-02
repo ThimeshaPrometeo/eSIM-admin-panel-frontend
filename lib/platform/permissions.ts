@@ -123,6 +123,14 @@ export const rules = {
   canChangeEsimCustomer: (me: Who) => can(me?.permissions, "esims", "manage"),
   /** Move an eSIM to another reseller or to direct sales: admin only. */
   canTransferEsim: (me: Who) => me?.role === "admin" && can(me.permissions, "esims", "manage"),
+  /** Credit notification defaults and per-reseller overrides: admins change them, staff see them. */
+  canSeeCreditNotifications: (me: Who) => isTenant(me) && can(me?.permissions, "resellers"),
+  canEditCreditNotifications: (me: Who) => me?.role === "admin" && can(me.permissions, "resellers", "manage"),
+  /** The reseller side's own credit notifications: anyone with wallet access sees them. */
+  canSeeOwnCreditNotifications: (me: Who) => isResellerSide(me) && can(me?.permissions, "wallets"),
+  /** …and the reseller, or an assistant who manages the wallet (requests top-ups), changes them. */
+  canEditOwnCreditNotifications: (me: Who) =>
+    me?.role === "reseller" || (me?.role === "assistant" && can(me.permissions, "wallets") && can(me.permissions, "topup_requests", "manage")),
   /** Speed limit, mobile data on/off, SMS to the eSIM: admin and staff. */
   canUseSupportTools: (me: Who) => isTenant(me) && can(me?.permissions, "esims", "manage"),
 };

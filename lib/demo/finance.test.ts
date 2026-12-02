@@ -32,12 +32,13 @@ describe("financial figures agree across pages", () => {
     }
   });
 
-  it("profit report revenue per reseller = wallet usage charges (+ what was never covered)", async () => {
+  it("profit report revenue per reseller = wallet usage charges + usage recorded as outstanding (paid since or not)", async () => {
     const s = db();
     const r = await demoFinance.getProfitReport({ from: addDays(s.seededOn, -120), to: s.seededOn, granularity: "month" });
     for (const row of r.byReseller.filter((x) => x.key !== "direct")) {
       const w = s.wallets.find((x) => x.resellerId === row.key)!;
-      expect(row.revenue, row.label).toBeCloseTo(ledgerUsage(w.id, "0000", "9999") + w.outstanding, 1);
+      const outstanding = -s.ledger.filter((l) => l.walletId === w.id && l.type === "usage_outstanding").reduce((a, l) => a + l.amount, 0);
+      expect(row.revenue, row.label).toBeCloseTo(ledgerUsage(w.id, "0000", "9999") + outstanding, 1);
     }
     const wf = r.waterfall;
     expect(round2(wf.cost + wf.markup - wf.discount)).toBeCloseTo(wf.revenue, 2);

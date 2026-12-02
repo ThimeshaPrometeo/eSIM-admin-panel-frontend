@@ -10,19 +10,20 @@
  *   the credit couldn't cover, is recorded as an outstanding amount;
  * - a credit (top-up, adjustment, deposit) pays the outstanding amount first;
  *   once the credit is above the threshold everything resumes by itself;
- * - each stop and resume is kept (eSIM activity, reseller history, audit log)
- *   and the credit levels Low / Critical / Stopped alert the reseller (in-app
- *   and email) and the admins once per level.
+ * - each stop and resume is kept (eSIM activity, reseller history, audit log);
+ *   the levels Low / Critical / Stopped / Resumed are notified once per level
+ *   to the people and channels of the notification settings (./credit-notify).
  * The same rules apply to the house wallet (direct sales).
  */
 import { ApiError } from "@/lib/api/errors";
 import { formatMoney } from "@/lib/platform/money";
 import type { CreditStatus } from "@/lib/platform/status";
-import { creditStatus, liveEsimsOf, walletName } from "./derive";
+import { criteriaReached, LEVEL_RANK, levelChange, rawDaysLeft } from "@/lib/platform/credit-notifications";
+import { creditFigures, creditStatus, liveEsimsOf, walletName, walletRules } from "./derive";
+import { creditReminderTick, personalCheck, sendCreditNotification } from "./credit-notify";
 import type { DLedger, DState, DWallet } from "./model";
 import { round2 } from "./pricing";
 import { demoIp } from "./ip";
-import { notify, resellerAudience } from "./session";
 
 const now = () => new Date().toISOString();
 
@@ -41,10 +42,6 @@ export function ledgerRow(s: DState, w: DWallet, row: { type: DLedger["type"]; a
     esimId: row.esimId ?? null,
     createdAt: now(),
   });
-}
-
-function adminAudience(s: DState) {
-  return s.users.filter((u) => u.role === "admin" && u.status === "active").map((u) => u.id);
 }
 
 function systemAudit(s: DState, actorId: string | null, action: string, w: DWallet, summary: string) {
@@ -70,15 +67,29 @@ function resumeWallet(s: DState, w: DWallet, reference: string, actorId: string 
   return true;
 }
 
-const RANK: Record<CreditStatus, number> = { ok: 0, low: 1, critical: 2, stopped: 3 };
+const RANK = LEVEL_RANK;
+
+/** "below 25% of the last top-up; about 2 days left" — the conditions a level reached. */
+export function levelReason(s: DState, w: DWallet, level: "low" | "critical") {
+  const rule = walletRules(s, w)[level];
+  const f = creditFigures(s, w);
+  const days = rawDaysLeft(f);
+  const parts = criteriaReached(rule, f).map((c) =>
+    c === "percent" ? `at or below ${rule.percent}% of the last top-up` : c === "amount" ? `at or below ${formatMoney(rule.amount!)}` : `${days !== null && days < 1 ? "less than a day" : `about ${Math.floor(days ?? 0)} day${Math.floor(days ?? 0) === 1 ? "" : "s"}`} left`,
+  );
+  return parts.join("; ");
+}
 
 /**
- * Sends the credit alert when the wallet reaches a worse level (once per
- * level), and resolves the open ones when it recovers.
+ * Checks the wallet's level after any change to its credit: a worse level
+ * raises the alert and sends its notification (once per level); leaving
+ * Stopped sends Resumed; a better level resolves the open alerts. Then the
+ * reseller's personal threshold and any reminder due.
  */
 export function creditAlertCheck(s: DState, w: DWallet) {
   const level = creditStatus(s, w);
   const before = w.alertedLevel;
+  const change = levelChange(before, level);
   if (RANK[level] < RANK[before]) {
     w.alertedLevel = level;
     for (const a of s.alerts)
@@ -86,23 +97,24 @@ export function creditAlertCheck(s: DState, w: DWallet) {
         a.status = "resolved";
         a.updatedAt = now();
       }
-    return;
+    if (change === "resumed") sendCreditNotification(s, w, "resumed");
+  } else if (change && change !== "resumed") {
+    w.alertedLevel = level;
+    const name = walletName(s, w);
+    const href = w.kind === "house" ? `/esim/wallets/${w.id}` : `/esim/resellers?tab=credit`;
+    const credit = formatMoney(w.balance);
+    const text: Record<"low" | "critical" | "stopped", { title: string; detail: string; severity: "warning" | "danger" }> = {
+      low: { title: `Credit low: ${name}`, detail: `Credit is ${credit}: ${levelReason(s, w, "low")}.`, severity: "warning" },
+      critical: { title: `Credit critical: ${name}`, detail: `Credit is ${credit}: ${levelReason(s, w, "critical")}. eSIMs stop when it reaches ${formatMoney(s.settings.creditStopThreshold)}.`, severity: "danger" },
+      stopped: { title: `Stopped: no credit: ${name}`, detail: `Credit reached ${formatMoney(s.settings.creditStopThreshold)}. All ${w.kind === "house" ? "direct-sale " : ""}eSIMs stopped and new sales are blocked until a top-up.`, severity: "danger" },
+    };
+    const t = text[change];
+    s.alerts.unshift({ id: `al${++s.seq}`, type: `credit_${change}`, severity: t.severity, title: t.title, detail: t.detail, resellerId: w.resellerId, walletId: w.id, esimId: null, href, ruleId: null, status: "open", createdAt: now(), updatedAt: now(), updatedBy: null });
+    // email and in-app to the people the notification settings name (lib/demo/credit-notify)
+    sendCreditNotification(s, w, change);
   }
-  if (level === before || level === "ok") return;
-  w.alertedLevel = level;
-  const name = walletName(s, w);
-  const href = w.kind === "house" ? `/esim/wallets/${w.id}` : `/esim/resellers?tab=credit`;
-  const credit = formatMoney(w.balance);
-  const text: Record<Exclude<CreditStatus, "ok">, { title: string; detail: string; severity: "warning" | "danger" }> = {
-    low: { title: `Credit low: ${name}`, detail: `Credit is ${credit}, below ${s.settings.creditLowPercent}% of the last top-up.`, severity: "warning" },
-    critical: { title: `Credit critical: ${name}`, detail: `Credit is ${credit}, below ${s.settings.creditCriticalPercent}% of the last top-up. eSIMs stop when it reaches ${formatMoney(s.settings.creditStopThreshold)}.`, severity: "danger" },
-    stopped: { title: `Stopped: no credit: ${name}`, detail: `Credit reached ${formatMoney(s.settings.creditStopThreshold)}. All ${w.kind === "house" ? "direct-sale " : ""}eSIMs stopped and new sales are blocked until a top-up.`, severity: "danger" },
-  };
-  const t = text[level];
-  s.alerts.unshift({ id: `al${++s.seq}`, type: `credit_${level}`, severity: t.severity, title: t.title, detail: t.detail, resellerId: w.resellerId, walletId: w.id, esimId: null, href, ruleId: null, status: "open", createdAt: now(), updatedAt: now(), updatedBy: null });
-  // in-app here; the backend also emails the same people
-  notify(s, adminAudience(s), t.title, `${t.detail} Emailed to the admins.`, href);
-  if (w.resellerId) notify(s, resellerAudience(s, w.resellerId), level === "stopped" ? "Your eSIMs are stopped: no credit" : t.title.replace(`: ${name}`, ""), `${t.detail} We've emailed you too.`, "/esim/wallet");
+  personalCheck(s, w);
+  creditReminderTick(s);
 }
 
 /**

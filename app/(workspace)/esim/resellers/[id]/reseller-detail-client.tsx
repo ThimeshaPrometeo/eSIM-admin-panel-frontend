@@ -2,7 +2,7 @@
 
 import { FitPage, FitScroll } from "@/components/platform/fit-page";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ArrowLeft, MoreHorizontal, Pencil, Percent, Plus, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { EditResellerForm, MarkupForm, WalletCreditForm } from "@/components/pla
 import { StatusChip } from "@/components/platform/status-chip";
 import { ledgerColumns } from "@/components/platform/wallet-tables";
 import { CreditBanner } from "@/components/platform/credit-banner";
+import { ResellerCreditAlertsTab } from "@/components/platform/reseller-credit-notify";
 import { CREDIT_STATUS } from "@/lib/platform/status";
 import { creditTone, daysLeftText } from "@/lib/platform/credit";
 import { useAction } from "@/hooks/use-action";
@@ -51,11 +52,13 @@ type Dialogs = "edit" | "markup" | "wallet" | "discount" | "status" | null;
 
 /** Reseller detail (spec 8.15). */
 export function ResellerDetailClient({ id }: { id: string }) {
+  const params = useSearchParams();
   const { me, rules } = usePermission();
   const { t } = useI18n();
   const { data: r, error } = useResource(() => peopleApi.getReseller(id), [id]);
   const [dialog, setDialog] = useState<Dialogs>(null);
-  const [tab, setTab] = useState("overview");
+  // `?tab=credit` opens Credit alerts (the link in admins' credit notifications)
+  const [tab, setTab] = useState(() => (params.get("tab") === "credit" ? "credit" : "overview"));
   const { run } = useAction();
 
   if (error)
@@ -159,6 +162,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
             <TabsTrigger value="esims">eSIMs</TabsTrigger>
             <TabsTrigger value="customers">Customers</TabsTrigger>
             <TabsTrigger value="wallet">Wallet and ledger</TabsTrigger>
+            {rules.canSeeCreditNotifications(me) ? <TabsTrigger value="credit">Credit alerts</TabsTrigger> : null}
             {rules.canSeeMarkup(me) ? <TabsTrigger value="pricing">Pricing</TabsTrigger> : null}
             <TabsTrigger value="discounts">Discounts</TabsTrigger>
             <TabsTrigger value="assistants">Assistants</TabsTrigger>
@@ -170,6 +174,7 @@ export function ResellerDetailClient({ id }: { id: string }) {
         <TabsContent value="esims">{tab === "esims" ? <EsimsTab id={id} /> : null}</TabsContent>
         <TabsContent value="customers">{tab === "customers" ? <CustomersTab id={id} /> : null}</TabsContent>
         <TabsContent value="wallet">{tab === "wallet" && r ? <WalletTab reseller={r} /> : null}</TabsContent>
+        <TabsContent value="credit">{tab === "credit" ? <ResellerCreditAlertsTab resellerId={id} /> : null}</TabsContent>
         <TabsContent value="pricing">{tab === "pricing" && r ? <PricingTab reseller={r} /> : null}</TabsContent>
         <TabsContent value="discounts">{tab === "discounts" ? <DiscountsTab id={id} onAdd={rules.canEditDiscounts(me) ? () => setDialog("discount") : undefined} /> : null}</TabsContent>
         <TabsContent value="assistants">{tab === "assistants" ? <AssistantsTab id={id} /> : null}</TabsContent>

@@ -9,8 +9,9 @@ import type { SponsorId } from "@/lib/platform/sponsors";
 import type { Recurring, TemplateStatus, Throttling } from "@/lib/platform/template-form";
 import type { CatalogueZone } from "./catalogue";
 import type { AlertType, LedgerType, Role } from "@/lib/platform/types";
+import type { ChannelSet, CreditNotificationSettings, DeliveryStatus, LevelRules, LogLevel, NotifyLang, NotifyLevel, PersonalThreshold, RecipientKind, RecipientSet } from "@/lib/platform/credit-notifications";
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 export type DUser = {
   id: string;
@@ -282,6 +283,43 @@ export type DWallet = {
   stoppedAt: string | null;
   /** The credit level last alerted (so each level is alerted once). */
   alertedLevel: "ok" | "low" | "critical" | "stopped";
+  /** When each level was last sent (reminders count from it). */
+  notifiedAt?: Partial<Record<NotifyLevel, string>>;
+  /** The reseller's personal threshold was sent and the credit is still below it. */
+  personalAlerted?: boolean;
+};
+
+/**
+ * A reseller's credit notification settings: the admin's overrides (null =
+ * the defaults) and what the reseller set for their own people.
+ */
+export type DResellerNotify = {
+  rules: LevelRules | null;
+  recipients: Record<NotifyLevel, RecipientSet> | null;
+  extraEmails: string[];
+  personalThreshold: PersonalThreshold | null;
+  language: NotifyLang;
+  /** Per user, per level: email and in-app (absent = both on). */
+  userChannels: Record<string, Partial<Record<NotifyLevel, ChannelSet>>>;
+  overriddenAt: string | null;
+  overriddenBy: string | null;
+};
+
+/** One credit notification sent on one channel (the "Sent notifications" log). */
+export type DSentNotification = {
+  id: string;
+  at: string;
+  walletId: string;
+  resellerId: string | null;
+  level: LogLevel;
+  reminder: boolean;
+  channel: "email" | "in_app";
+  language: NotifyLang;
+  subject: string;
+  body: string;
+  /** Credit when it was sent. */
+  credit: number;
+  recipients: { userId: string | null; name: string | null; address: string; kind: RecipientKind; status: DeliveryStatus; error?: string | null; notificationId?: string | null }[];
 };
 
 /** A stop or resume of all of a wallet's eSIMs (eSIM activity, reseller history, audit). */
@@ -385,9 +423,6 @@ export type DSettings = {
   spreadWarningRatio: number;
   /** Credit at or below this (€) stops every eSIM of the wallet and blocks sales. */
   creditStopThreshold: number;
-  /** Credit alerts at these % of the wallet's last top-up. */
-  creditLowPercent: number;
-  creditCriticalPercent: number;
   watermark: Record<"statement" | "receipt" | "invoice" | "usage_report" | "price_list", boolean>;
   taxWording: string;
   priceListUpdateMethod: "sync" | "csv_import";
@@ -459,6 +494,11 @@ export type DState = {
   supplier: DSupplierAccount;
   alerts: DAlert[];
   alertRules: DAlertRule[];
+  /** Credit notification defaults (Reseller management › Credit alerts › Notification settings). */
+  creditNotify: CreditNotificationSettings;
+  /** Per reseller: overrides and the reseller's own extras. */
+  resellerNotify: Record<string, DResellerNotify>;
+  sentNotifications: DSentNotification[];
   stockDeliveries: DStockDelivery[];
   /** Manual "Sync now" runs of supplier jobs (job id → ISO time); scheduled runs are derived from the clock. */
   jobRuns: Record<string, string>;

@@ -130,6 +130,10 @@ were removed with holds):
 |---|---|---|
 | `WalletSummary` | `wallet-summary.tsx` | One main number, Credit (€), with "about N days left at current usage"; then the status chip (OK / Low / Critical / Stopped) with its thresholds, the last top-up and the outstanding amount. Wallet, wallet detail |
 | `CreditBanner` | `credit-banner.tsx` | Shown when Low, Critical or Stopped, with "Request top-up" (`/esim/wallet?request=1`; house wallet: an admin adds credit). Reseller dashboard, wallet, wallet detail, reseller detail, sell flow |
+| `CreditNotifySettingsPanel` | `credit-notify-settings.tsx` | Credit alerts › Notification settings (8.15a): Levels, Frequency, Recipients and channels, Emails (per level and language, placeholders, live `EmailPreview`, "Send test email" dialog); admins edit, staff read only |
+| `LevelRulesEditor`, `RecipientMatrix`, `ChannelToggles`, `ViewSwitch` | `credit-notify-fields.tsx` | Low/Critical conditions (tick to use, any reached); who gets each level (owner, assistants, extra addresses, admins and staff by name) and channels; a person's email / in-app per level (owner's Critical/Stopped email locked); a compact view switch inside a tab |
+| `ResellerCreditAlertsTab`, `MyCreditNotifications` | `reseller-credit-notify.tsx` | Reseller page › Credit alerts (override levels / recipients, reset to defaults, what the reseller set, sent log); Settings › Notifications › Credit alerts for the reseller side |
+| `SentNotificationsTable` | `sent-notifications.tsx` | The sent log: time, level (Reminder marked), recipients, channel, delivery; filters; a row opens the message and each recipient's status |
 | `CreditAlertsTable` | `credit-alerts-table.tsx` | Reseller management › Credit alerts (`/esim/resellers?tab=credit&status=…`): credit, last top-up, days left, status filter, search, and Approve on the reseller's pending top-up (`walletsApi.listCreditAlerts`) |
 
 Display helpers in `lib/platform/credit.ts`: `daysLeftText` ("about 12 days left at current usage", "No usage in
